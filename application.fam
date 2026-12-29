@@ -1,0 +1,8 @@
+App(
+    appid="ulc_guide",
+    name="UL-C Guide",
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="ulc_guide_app",
+    stack_size=2 * 1024,
+    fap_category="NFC",
+)
