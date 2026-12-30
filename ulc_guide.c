@@ -445,7 +445,10 @@ static void ulc_detail_tick(UlcGuideApp* app) {
         }
         model->config_available = false;
         MfUltralightConfigPages* config = NULL;
-        if(mf_ultralight_get_config_page(app->card_data, &config)) {
+        uint16_t config_page = mf_ultralight_get_config_page_num(app->card_data->type);
+        uint16_t config_pages = sizeof(MfUltralightConfigPages) / MF_ULTRALIGHT_PAGE_SIZE;
+        if(config_page > 0 && app->card_data->pages_read >= config_page + config_pages &&
+           mf_ultralight_get_config_page(app->card_data, &config)) {
             model->auth0 = config->auth0;
             model->access = config->access.value;
             model->config_available = true;
