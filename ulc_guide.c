@@ -59,7 +59,6 @@ typedef struct {
 
 typedef struct {
     bool scanning;
-    bool protocol_event_pending;
     bool detected;
     bool read_complete;
     bool uid_valid;
@@ -95,6 +94,7 @@ typedef struct {
     NfcPoller* poller;
     NfcProtocol detected_protocol;
     bool scanning;
+    bool protocol_event_pending;
     bool detected;
     bool read_complete;
     bool uid_valid;
@@ -558,6 +558,7 @@ static bool ulc_custom_event_callback(void* context, uint32_t event) {
     UlcGuideApp* app = context;
 
     if(event == ULC_EVENT_PROTOCOL_FOUND) {
+        if(!app->scanning) return true;
         ulc_scan_stop_worker(app);
         app->protocol_event_pending = false;
 
