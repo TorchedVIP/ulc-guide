@@ -106,11 +106,6 @@ static void ulc_monitor_draw(Canvas* canvas, void* model) {
     }
 }
 
-static bool ulc_monitor_input(InputEvent* event, void* context) {
-    UNUSED(context);
-    return event->key == InputKeyBack && event->type == InputTypeShort;
-}
-
 static void ulc_monitor_enter(void* context) {
     UlcGuideApp* app = context;
     ulc_monitor_start(app);
@@ -170,7 +165,6 @@ static UlcGuideApp* ulc_guide_alloc(void) {
     view_allocate_model(app->monitor_view, ViewModelTypeLockFree, sizeof(UlcMonitorModel));
     view_set_context(app->monitor_view, app);
     view_set_draw_callback(app->monitor_view, ulc_monitor_draw);
-    view_set_input_callback(app->monitor_view, ulc_monitor_input);
     view_set_enter_callback(app->monitor_view, ulc_monitor_enter);
     view_set_exit_callback(app->monitor_view, ulc_monitor_exit);
     view_set_previous_callback(app->monitor_view, ulc_monitor_previous);
