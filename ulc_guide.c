@@ -331,6 +331,10 @@ static bool ulc_uid_length_valid(uint8_t length) {
     return length == 4 || length == 7 || length == 10;
 }
 
+static bool ulc_page_index_valid(uint16_t page, uint16_t pages_read) {
+    return pages_read > 0 && page < pages_read;
+}
+
 static void ulc_detail_draw(Canvas* canvas, void* context) {
     const UlcDetailModel* model = context;
     canvas_clear(canvas);
@@ -387,7 +391,7 @@ static void ulc_detail_draw(Canvas* canvas, void* context) {
         snprintf(line, sizeof(line), "Field events: %lu", (unsigned long)model->field_events);
         canvas_draw_str(canvas, 2, 39, line);
         canvas_draw_str(canvas, 2, 52, model->mode == UlcDetailSkimmerSweep ?
-                        "Passive skimmer sweep" : "Passive RF monitor");
+                        "Sweep around slot slowly" : "Passive RF monitor");
         canvas_draw_str(canvas, 2, 63, "Field != proof of skimmer");
     } else {
         bool uid_test = ulc_uid_length_valid(4) && ulc_uid_length_valid(7) &&
@@ -395,7 +399,8 @@ static void ulc_detail_draw(Canvas* canvas, void* context) {
         bool hex_test = ulc_hex_nibble('0') == 0 && ulc_hex_nibble('9') == 9 &&
                         ulc_hex_nibble('A') == 10 && ulc_hex_nibble('f') == 15 &&
                         ulc_hex_nibble('G') == 0xFF;
-        bool bounds_test = (0 < 4) && (3 < 4) && !(4 < 4);
+        bool bounds_test = ulc_page_index_valid(0, 4) && ulc_page_index_valid(3, 4) &&
+                           !ulc_page_index_valid(4, 4) && !ulc_page_index_valid(0, 0);
         canvas_draw_str(canvas, 2, 25, uid_test ? "UID lengths: PASS" : "UID lengths: FAIL");
         canvas_draw_str(canvas, 2, 37, hex_test ? "Hex parser: PASS" : "Hex parser: FAIL");
         canvas_draw_str(canvas, 2, 49, bounds_test ? "Page bounds: PASS" : "Page bounds: FAIL");
@@ -424,7 +429,8 @@ static void ulc_detail_tick(UlcGuideApp* app) {
             memcpy(model->atqa, base->atqa, sizeof(model->atqa));
             model->sak = base->sak;
         }
-        if(model->mode == UlcDetailPages && model->page_index < app->pages_read) {
+        if(model->mode == UlcDetailPages &&
+           ulc_page_index_valid(model->page_index, app->pages_read)) {
             memcpy(model->page, app->card_data->page[model->page_index].data, 4);
             for(size_t i = 0; i < 4; i++) {
                 uint8_t c = model->page[i];
@@ -452,7 +458,8 @@ static bool ulc_detail_input(InputEvent* event, void* context) {
     if(event->type != InputTypeShort && event->type != InputTypeRepeat) return false;
     UlcDetailModel* model = view_get_model(app->detail_view);
     if(model->mode != UlcDetailPages || !app->uid_valid) return false;
-    if(event->key == InputKeyDown && model->page_index + 1 < app->pages_read) {
+    if(event->key == InputKeyDown &&
+       ulc_page_index_valid(model->page_index + 1, app->pages_read)) {
         model->page_index++;
         view_commit_model(app->detail_view, true);
         return true;
