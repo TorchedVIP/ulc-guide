@@ -49,6 +49,7 @@ typedef struct {
     uint8_t atqa[2];
     uint8_t sak;
     uint8_t page[4];
+    char page_ascii[5];
     uint8_t lock0;
     uint8_t lock1;
     uint8_t auth0;
@@ -136,6 +137,13 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
     if(mfu_event->type == MfUltralightPollerEventTypeAuthRequest) {
         ulc_copy_poller_data(app);
         app->detected = true;
+        if(app->auth_test_requested && !app->is_ultralight_c) {
+            app->auth_test_requested = false;
+            memset(app->known_key, 0, sizeof(app->known_key));
+            snprintf(app->status, sizeof(app->status), "Not Ultralight C");
+            view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
+            return NfcCommandStop;
+        }
         if(app->auth_test_requested) {
             memcpy(
                 mfu_event->data->auth_context.tdes_key.data,
@@ -152,6 +160,8 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
     } else if(mfu_event->type == MfUltralightPollerEventTypeAuthSuccess) {
         app->auth_succeeded = true;
         app->auth_failed = false;
+        app->auth_test_requested = false;
+        memset(app->known_key, 0, sizeof(app->known_key));
         ulc_copy_poller_data(app);
         snprintf(app->status, sizeof(app->status), "3DES auth OK");
         view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
@@ -159,6 +169,7 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
         app->auth_failed = true;
         app->auth_succeeded = false;
         app->auth_test_requested = false;
+        memset(app->known_key, 0, sizeof(app->known_key));
         snprintf(app->status, sizeof(app->status), "3DES auth failed");
         view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
         return NfcCommandStop;
@@ -168,12 +179,14 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
         snprintf(app->status, sizeof(app->status), app->auth_succeeded ?
                  "Auth OK / read done" : "Read finished");
         app->auth_test_requested = false;
+        memset(app->known_key, 0, sizeof(app->known_key));
         view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
         return NfcCommandStop;
     } else if(mfu_event->type == MfUltralightPollerEventTypeReadFailed) {
         snprintf(app->status, sizeof(app->status), app->auth_succeeded ?
                  "Auth OK; read partial" : "Read incomplete");
         app->auth_test_requested = false;
+        memset(app->known_key, 0, sizeof(app->known_key));
         view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
         return NfcCommandStop;
     }
@@ -301,8 +314,8 @@ static void ulc_detail_draw(Canvas* canvas, void* context) {
             snprintf(line, sizeof(line), "%02X %02X %02X %02X",
                      model->page[0], model->page[1], model->page[2], model->page[3]);
             canvas_draw_str(canvas, 2, 42, line);
-            canvas_draw_str(canvas, 2, 56, "UP/DOWN: page");
-            canvas_draw_str(canvas, 2, 63, "BACK: menu");
+            canvas_draw_str(canvas, 2, 54, model->page_ascii);
+            canvas_draw_str(canvas, 2, 63, "UP/DOWN: page  BACK");
         }
     } else if(model->mode == UlcDetailDiagnostics) {
         if(!model->has_card) {
@@ -372,6 +385,11 @@ static void ulc_detail_tick(UlcGuideApp* app) {
         }
         if(model->mode == UlcDetailPages && model->page_index < app->pages_read) {
             memcpy(model->page, app->card_data->page[model->page_index].data, 4);
+            for(size_t i = 0; i < 4; i++) {
+                uint8_t c = model->page[i];
+                model->page_ascii[i] = (c >= 32 && c <= 126) ? (char)c : '.';
+            }
+            model->page_ascii[4] = '\0';
         }
         if(app->card_data->pages_read > 2) {
             model->lock0 = app->card_data->page[2].data[2];
