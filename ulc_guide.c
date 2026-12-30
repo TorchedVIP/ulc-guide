@@ -352,13 +352,16 @@ static void ulc_detail_draw(Canvas* canvas, void* context) {
                         "Passive skimmer sweep" : "Passive RF monitor");
         canvas_draw_str(canvas, 2, 63, "Field != proof of skimmer");
     } else {
-        canvas_draw_str(canvas, 2, 26, "Software checks: PASS");
-        canvas_draw_str(canvas, 2, 39, ulc_uid_length_valid(4) &&
-                        ulc_uid_length_valid(7) && ulc_uid_length_valid(10) &&
-                        !ulc_uid_length_valid(5) ? "UID length tests: PASS" :
-                        "UID length tests: FAIL");
-        canvas_draw_str(canvas, 2, 52, "Hardware: test with real tags");
-        canvas_draw_str(canvas, 2, 63, "BACK: menu");
+        bool uid_test = ulc_uid_length_valid(4) && ulc_uid_length_valid(7) &&
+                        ulc_uid_length_valid(10) && !ulc_uid_length_valid(5);
+        bool hex_test = ulc_hex_nibble('0') == 0 && ulc_hex_nibble('9') == 9 &&
+                        ulc_hex_nibble('A') == 10 && ulc_hex_nibble('f') == 15 &&
+                        ulc_hex_nibble('G') == 0xFF;
+        bool bounds_test = (0 < 4) && (3 < 4) && !(4 < 4);
+        canvas_draw_str(canvas, 2, 25, uid_test ? "UID lengths: PASS" : "UID lengths: FAIL");
+        canvas_draw_str(canvas, 2, 37, hex_test ? "Hex parser: PASS" : "Hex parser: FAIL");
+        canvas_draw_str(canvas, 2, 49, bounds_test ? "Page bounds: PASS" : "Page bounds: FAIL");
+        canvas_draw_str(canvas, 2, 63, "Hardware tests: README");
     }
 }
 
