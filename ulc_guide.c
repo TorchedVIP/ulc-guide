@@ -76,6 +76,7 @@ typedef struct {
     MfUltralightData* card_data;
     UlcDetailMode detail_mode;
     bool field_monitor_active;
+    bool field_monitor_acquired;
     bool field_monitor_error;
     bool field_last_present;
     uint32_t field_events;
@@ -377,8 +378,15 @@ static void ulc_detail_enter(void* context) {
     UlcGuideApp* app = context;
     if(app->detail_mode == UlcDetailFieldMonitor || app->detail_mode == UlcDetailSkimmerSweep) {
         app->field_events = 0;
-        app->field_monitor_error = furi_hal_nfc_field_detect_start() != FuriHalNfcErrorNone;
-        app->field_monitor_active = !app->field_monitor_error;
+        app->field_monitor_acquired =
+            furi_hal_nfc_acquire() == FuriHalNfcErrorNone;
+        app->field_monitor_error = !app->field_monitor_acquired;
+        if(app->field_monitor_acquired) {
+            furi_hal_nfc_low_power_mode_stop();
+            app->field_monitor_error =
+                furi_hal_nfc_field_detect_start() != FuriHalNfcErrorNone;
+            app->field_monitor_active = !app->field_monitor_error;
+        }
         app->field_last_present = false;
     }
 }
@@ -387,7 +395,12 @@ static void ulc_detail_exit(void* context) {
     UlcGuideApp* app = context;
     if(app->field_monitor_active) {
         furi_hal_nfc_field_detect_stop();
+        furi_hal_nfc_low_power_mode_start();
         app->field_monitor_active = false;
+    }
+    if(app->field_monitor_acquired) {
+        furi_hal_nfc_release();
+        app->field_monitor_acquired = false;
     }
 }
 
