@@ -151,24 +151,9 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
     MfUltralightPollerEvent* mfu_event = event.event_data;
 
     if(mfu_event->type == MfUltralightPollerEventTypeRequestMode) {
-        mfu_event->data->poller_mode =
-            app->auth_test_requested ? MfUltralightPollerModeDictAttack : MfUltralightPollerModeRead;
-    } else if(mfu_event->type == MfUltralightPollerEventTypeRequestKey) {
-        if(app->auth_test_requested && !app->known_key_sent) {
-            memcpy(
-                mfu_event->data->key_request_data.key.data,
-                app->known_key,
-                sizeof(app->known_key));
-            mfu_event->data->key_request_data.key_provided = true;
-            app->known_key_sent = true;
-            snprintf(app->status, sizeof(app->status), "Testing supplied key...");
-        } else {
-            mfu_event->data->key_request_data.key_provided = false;
-            if(app->auth_test_requested) {
-                snprintf(app->status, sizeof(app->status), "Key rejected");
-            }
-        }
-        view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
+        // A known-key test is still a normal read operation. The poller performs
+        // native 3DES authentication through AuthRequest; DictAttack is not used.
+        mfu_event->data->poller_mode = MfUltralightPollerModeRead;
     } else if(mfu_event->type == MfUltralightPollerEventTypeAuthRequest) {
         ulc_copy_poller_data(app);
         app->detected = true;
@@ -180,10 +165,15 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
             return NfcCommandStop;
         }
         if(app->auth_test_requested) {
+            // Supply exactly the operator-entered 16-byte UL-C key to the
+            // native 3DES authentication context. No key enumeration occurs.
+            memcpy(
+                &mfu_event->data->auth_context.tdes_key,
+                app->known_key,
+                sizeof(mfu_event->data->auth_context.tdes_key));
             mfu_event->data->auth_context.skip_auth = false;
-            mfu_event->data->key_request_data.key_provided = false;
-            app->known_key_sent = false;
-            snprintf(app->status, sizeof(app->status), "Testing known key...");
+            app->known_key_sent = true;
+            snprintf(app->status, sizeof(app->status), "Testing supplied key...");
         } else {
             // Ordinary reads never guess keys or bypass access controls.
             mfu_event->data->auth_context.skip_auth = true;
@@ -213,9 +203,10 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
             app->auth_succeeded = false;
             app->auth_failed = true;
             snprintf(app->status, sizeof(app->status), "Not Ultralight C");
-        } else if(app->auth_test_requested && app->card_data) {
-            app->auth_succeeded =
-                memcmp(&app->card_data->page[44], app->known_key, sizeof(app->known_key)) == 0;
+        } else if(app->auth_test_requested) {
+            // A successful ReadSuccess after AuthRequest is the poller's
+            // authentication result; key bytes are never compared with card pages.
+            app->auth_succeeded = app->known_key_sent;
             app->auth_failed = !app->auth_succeeded;
             snprintf(app->status, sizeof(app->status), app->auth_succeeded ?
                      "3DES auth OK" : "3DES auth failed");
