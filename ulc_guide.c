@@ -78,6 +78,7 @@ typedef struct {
     char key_text[33];
     uint8_t known_key[MF_ULTRALIGHT_C_AUTH_DES_KEY_SIZE];
     bool auth_test_requested;
+    bool known_key_sent;
     bool auth_succeeded;
     bool auth_failed;
     View* scan_view;
@@ -135,7 +136,26 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
 
     MfUltralightPollerEvent* mfu_event = event.event_data;
 
-    if(mfu_event->type == MfUltralightPollerEventTypeAuthRequest) {
+    if(mfu_event->type == MfUltralightPollerEventTypeRequestMode) {
+        mfu_event->data->poller_mode =
+            app->auth_test_requested ? MfUltralightPollerModeDictAttack : MfUltralightPollerModeRead;
+    } else if(mfu_event->type == MfUltralightPollerEventTypeRequestKey) {
+        if(app->auth_test_requested && !app->known_key_sent) {
+            memcpy(
+                mfu_event->data->key_request_data.key.data,
+                app->known_key,
+                sizeof(app->known_key));
+            mfu_event->data->key_request_data.key_provided = true;
+            app->known_key_sent = true;
+            snprintf(app->status, sizeof(app->status), "Testing supplied key...");
+        } else {
+            mfu_event->data->key_request_data.key_provided = false;
+            if(app->auth_test_requested) {
+                snprintf(app->status, sizeof(app->status), "Key rejected");
+            }
+        }
+        view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
+    } else if(mfu_event->type == MfUltralightPollerEventTypeAuthRequest) {
         ulc_copy_poller_data(app);
         app->detected = true;
         if(app->auth_test_requested && !app->is_ultralight_c) {
@@ -147,11 +167,8 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
         }
         if(app->auth_test_requested) {
             mfu_event->data->auth_context.skip_auth = false;
-            memcpy(
-                mfu_event->data->key_request_data.key.data,
-                app->known_key,
-                sizeof(app->known_key));
-            mfu_event->data->key_request_data.key_provided = true;
+            mfu_event->data->key_request_data.key_provided = false;
+            app->known_key_sent = false;
             snprintf(app->status, sizeof(app->status), "Testing known key...");
         } else {
             // Ordinary reads never guess keys or bypass access controls.
@@ -536,6 +553,7 @@ static void ulc_key_input_done(void* context) {
             ulc_hex_nibble(app->key_text[i * 2 + 1]));
     }
     app->auth_test_requested = true;
+    app->known_key_sent = false;
     app->auth_succeeded = false;
     app->auth_failed = false;
     view_dispatcher_switch_to_view(app->dispatcher, UlcViewScan);
