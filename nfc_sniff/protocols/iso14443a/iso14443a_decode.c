@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "sniff_packed_decode.h"
+#include "../../sniff_packed_decode.h"
 #include <limits.h>
 #include <string.h>
 
