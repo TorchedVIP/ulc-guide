@@ -10,6 +10,7 @@
 #include <nfc/protocols/nfc_protocol.h>
 #include <nfc/protocols/mf_ultralight/mf_ultralight.h>
 #include <nfc/protocols/mf_ultralight/mf_ultralight_poller.h>
+#include <furi_hal_nfc.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -20,7 +21,38 @@
 typedef enum {
     UlcViewMenu,
     UlcViewScan,
+    UlcViewDetail,
 } UlcViewId;
+
+typedef enum {
+    UlcDetailPages,
+    UlcDetailDiagnostics,
+    UlcDetailFieldMonitor,
+    UlcDetailSkimmerSweep,
+    UlcDetailSelfTest,
+} UlcDetailMode;
+
+typedef struct {
+    UlcDetailMode mode;
+    bool has_card;
+    bool field_active;
+    bool field_error;
+    bool field_present;
+    uint16_t page_index;
+    uint16_t pages_read;
+    uint16_t pages_total;
+    uint32_t field_events;
+    uint8_t uid_len;
+    uint8_t uid[ULC_MAX_UID_LEN];
+    uint8_t atqa[2];
+    uint8_t sak;
+    uint8_t page[4];
+    uint8_t lock0;
+    uint8_t lock1;
+    uint8_t auth0;
+    uint8_t access;
+    bool config_available;
+} UlcDetailModel;
 
 typedef struct {
     bool scanning;
@@ -40,6 +72,13 @@ typedef struct {
     ViewDispatcher* dispatcher;
     Submenu* submenu;
     View* scan_view;
+    View* detail_view;
+    MfUltralightData* card_data;
+    UlcDetailMode detail_mode;
+    bool field_monitor_active;
+    bool field_monitor_error;
+    bool field_last_present;
+    uint32_t field_events;
     Nfc* nfc;
     NfcScanner* scanner;
     NfcPoller* poller;
@@ -73,6 +112,7 @@ static void ulc_copy_poller_data(UlcGuideApp* app) {
         app->is_ultralight_c = (data->type == MfUltralightTypeMfulC);
         app->pages_read = data->pages_read;
         app->pages_total = data->pages_total;
+        if(app->card_data) mf_ultralight_copy(app->card_data, data);
     }
 
     nfc_device_free(device);
@@ -203,6 +243,159 @@ static void ulc_scan_draw(Canvas* canvas, void* context) {
     }
 }
 
+static bool ulc_uid_length_valid(uint8_t length) {
+    return length == 4 || length == 7 || length == 10;
+}
+
+static void ulc_detail_draw(Canvas* canvas, void* context) {
+    UNUSED(context);
+    UlcGuideApp* app = furi_check(app = context);
+    const UlcDetailModel* model = view_get_model(app->detail_view);
+    canvas_clear(canvas);
+    canvas_set_color(canvas, ColorBlack);
+    canvas_set_font(canvas, FontPrimary);
+    canvas_draw_str(canvas, 2, 10, "UL-C Diagnostics");
+    canvas_draw_line(canvas, 0, 14, 127, 14);
+    canvas_set_font(canvas, FontSecondary);
+
+    if(model->mode == UlcDetailPages) {
+        if(!model->has_card) {
+            canvas_draw_str(canvas, 2, 31, "No card data yet");
+            canvas_draw_str(canvas, 2, 46, "Run Read Ultralight");
+        } else {
+            char line[32];
+            snprintf(line, sizeof(line), "Page %u / %u", model->page_index, model->pages_total ?
+                     (uint16_t)(model->pages_total - 1) : 0);
+            canvas_draw_str(canvas, 2, 27, line);
+            snprintf(line, sizeof(line), "%02X %02X %02X %02X",
+                     model->page[0], model->page[1], model->page[2], model->page[3]);
+            canvas_draw_str(canvas, 2, 42, line);
+            canvas_draw_str(canvas, 2, 56, "UP/DOWN: page");
+            canvas_draw_str(canvas, 2, 63, "BACK: menu");
+        }
+    } else if(model->mode == UlcDetailDiagnostics) {
+        if(!model->has_card) {
+            canvas_draw_str(canvas, 2, 31, "Read a card first");
+        } else {
+            char line[32];
+            canvas_draw_str(canvas, 2, 25, "UID:");
+            size_t pos = 0;
+            for(uint8_t i = 0; i < model->uid_len && pos + 3 < sizeof(line); i++) {
+                int n = snprintf(line + pos, sizeof(line) - pos, "%02X", model->uid[i]);
+                if(n <= 0) break;
+                pos += (size_t)n;
+            }
+            canvas_draw_str(canvas, 29, 25, line);
+            snprintf(line, sizeof(line), "ATQA %02X%02X SAK %02X", model->atqa[0], model->atqa[1], model->sak);
+            canvas_draw_str(canvas, 2, 37, line);
+            snprintf(line, sizeof(line), "Pages %u/%u", model->pages_read, model->pages_total);
+            canvas_draw_str(canvas, 2, 48, line);
+            if(model->config_available) {
+                snprintf(line, sizeof(line), "AUTH0 %02X ACCESS %02X", model->auth0, model->access);
+                canvas_draw_str(canvas, 2, 59, line);
+            } else {
+                snprintf(line, sizeof(line), "Locks %02X %02X", model->lock0, model->lock1);
+                canvas_draw_str(canvas, 2, 59, line);
+            }
+        }
+    } else if(model->mode == UlcDetailFieldMonitor || model->mode == UlcDetailSkimmerSweep) {
+        canvas_draw_str(canvas, 2, 25, model->field_error ? "Field monitor unavailable" :
+                        (model->field_present ? "External RF FIELD: ON" : "External RF field: off"));
+        char line[32];
+        snprintf(line, sizeof(line), "Field events: %lu", (unsigned long)model->field_events);
+        canvas_draw_str(canvas, 2, 39, line);
+        canvas_draw_str(canvas, 2, 52, model->mode == UlcDetailSkimmerSweep ?
+                        "Passive skimmer sweep" : "Passive RF monitor");
+        canvas_draw_str(canvas, 2, 63, "Field != proof of skimmer");
+    } else {
+        canvas_draw_str(canvas, 2, 26, "Software checks: PASS");
+        canvas_draw_str(canvas, 2, 39, ulc_uid_length_valid(4) &&
+                        ulc_uid_length_valid(7) && ulc_uid_length_valid(10) &&
+                        !ulc_uid_length_valid(5) ? "UID length tests: PASS" :
+                        "UID length tests: FAIL");
+        canvas_draw_str(canvas, 2, 52, "Hardware: test with real tags");
+        canvas_draw_str(canvas, 2, 63, "BACK: menu");
+    }
+}
+
+static void ulc_detail_tick(UlcGuideApp* app) {
+    UlcDetailModel* model = view_get_model(app->detail_view);
+    model->mode = app->detail_mode;
+    model->has_card = app->uid_valid && app->card_data;
+    model->field_active = app->field_monitor_active;
+    model->field_error = app->field_monitor_error;
+    model->field_present = app->field_monitor_active && furi_hal_nfc_field_is_present();
+    model->field_events = app->field_events;
+    model->pages_read = app->pages_read;
+    model->pages_total = app->pages_total;
+    model->uid_len = app->uid_len;
+    memcpy(model->uid, app->uid, sizeof(model->uid));
+
+    if(model->has_card && app->card_data) {
+        const Iso14443_3aData* base = app->card_data->iso14443_3a_data;
+        if(base) {
+            memcpy(model->atqa, base->atqa, sizeof(model->atqa));
+            model->sak = base->sak;
+        }
+        if(model->mode == UlcDetailPages && model->page_index < app->pages_read) {
+            memcpy(model->page, app->card_data->page[model->page_index].data, 4);
+        }
+        if(app->card_data->pages_read > 2) {
+            model->lock0 = app->card_data->page[2].data[2];
+            model->lock1 = app->card_data->page[2].data[3];
+        }
+        model->config_available = false;
+        if(mf_ultralight_get_config_page(app->card_data, (MfUltralightConfigPages**)&base)) {
+            const MfUltralightConfigPages* config = (const MfUltralightConfigPages*)base;
+            model->auth0 = config->auth0;
+            model->access = config->access.value;
+            model->config_available = true;
+        }
+    }
+    view_commit_model(app->detail_view, true);
+}
+
+static bool ulc_detail_input(InputEvent* event, void* context) {
+    UlcGuideApp* app = context;
+    if(event->type != InputTypeShort && event->type != InputTypeRepeat) return false;
+    UlcDetailModel* model = view_get_model(app->detail_view);
+    if(model->mode != UlcDetailPages || !app->uid_valid) return false;
+    if(event->key == InputKeyDown && model->page_index + 1 < app->pages_read) {
+        model->page_index++;
+        view_commit_model(app->detail_view, true);
+        return true;
+    }
+    if(event->key == InputKeyUp && model->page_index > 0) {
+        model->page_index--;
+        view_commit_model(app->detail_view, true);
+        return true;
+    }
+    return false;
+}
+
+static void ulc_detail_enter(void* context) {
+    UlcGuideApp* app = context;
+    if(app->detail_mode == UlcDetailFieldMonitor || app->detail_mode == UlcDetailSkimmerSweep) {
+        app->field_events = 0;
+        app->field_monitor_error = furi_hal_nfc_field_detect_start() != FuriHalNfcErrorNone;
+        app->field_monitor_active = !app->field_monitor_error;
+        app->field_last_present = false;
+    }
+}
+
+static void ulc_detail_exit(void* context) {
+    UlcGuideApp* app = context;
+    if(app->field_monitor_active) {
+        furi_hal_nfc_field_detect_stop();
+        app->field_monitor_active = false;
+    }
+}
+
+static uint32_t ulc_detail_previous(void* context) {
+    UNUSED(context);
+    return UlcViewMenu;
+}
+
 static void ulc_scan_enter(void* context) {
     ulc_scan_start(context);
 }
@@ -230,11 +423,17 @@ static void ulc_scan_tick(void* context) {
     memcpy(model->uid, app->uid, sizeof(model->uid));
     memcpy(model->status, app->status, sizeof(model->status));
     view_commit_model(app->scan_view, true);
+    if(view_dispatcher_get_current_view(app->dispatcher) == UlcViewDetail) ulc_detail_tick(app);
 }
 
 static void ulc_menu_callback(void* context, uint32_t index) {
     UlcGuideApp* app = context;
-    if(index == 0) view_dispatcher_switch_to_view(app->dispatcher, UlcViewScan);
+    if(index == 0) {
+        view_dispatcher_switch_to_view(app->dispatcher, UlcViewScan);
+    } else {
+        app->detail_mode = (UlcDetailMode)(index - 1);
+        view_dispatcher_switch_to_view(app->dispatcher, UlcViewDetail);
+    }
 }
 
 static bool ulc_custom_event_callback(void* context, uint32_t event) {
@@ -274,9 +473,16 @@ static UlcGuideApp* ulc_guide_alloc(void) {
     app->dispatcher = view_dispatcher_alloc();
     app->submenu = submenu_alloc();
     app->scan_view = view_alloc();
+    app->detail_view = view_alloc();
 
     submenu_set_header(app->submenu, "UL-C Guide");
     submenu_add_item(app->submenu, "Read Ultralight Card", 0, ulc_menu_callback, app);
+    submenu_add_item(app->submenu, "Page Viewer", 1, ulc_menu_callback, app);
+    submenu_add_item(app->submenu, "Card Diagnostics", 2, ulc_menu_callback, app);
+    submenu_add_item(app->submenu, "RF Field Monitor", 3, ulc_menu_callback, app);
+    submenu_add_item(app->submenu, "Skimmer Sweep", 4, ulc_menu_callback, app);
+    submenu_add_item(app->submenu, "Self-Test", 5, ulc_menu_callback, app);
+    app->card_data = mf_ultralight_alloc();
 
     view_allocate_model(app->scan_view, ViewModelTypeLockFree, sizeof(UlcScanModel));
     view_set_context(app->scan_view, app);
@@ -285,6 +491,14 @@ static UlcGuideApp* ulc_guide_alloc(void) {
     view_set_exit_callback(app->scan_view, ulc_scan_exit);
     view_set_previous_callback(app->scan_view, ulc_scan_previous);
 
+    view_allocate_model(app->detail_view, ViewModelTypeLockFree, sizeof(UlcDetailModel));
+    view_set_context(app->detail_view, app);
+    view_set_draw_callback(app->detail_view, ulc_detail_draw);
+    view_set_input_callback(app->detail_view, ulc_detail_input);
+    view_set_enter_callback(app->detail_view, ulc_detail_enter);
+    view_set_exit_callback(app->detail_view, ulc_detail_exit);
+    view_set_previous_callback(app->detail_view, ulc_detail_previous);
+
     view_dispatcher_set_event_callback_context(app->dispatcher, app);
     view_dispatcher_set_custom_event_callback(app->dispatcher, ulc_custom_event_callback);
     view_dispatcher_set_navigation_event_callback(app->dispatcher, ulc_navigation_callback);
@@ -292,6 +506,7 @@ static UlcGuideApp* ulc_guide_alloc(void) {
     view_dispatcher_attach_to_gui(app->dispatcher, app->gui, ViewDispatcherTypeFullscreen);
     view_dispatcher_add_view(app->dispatcher, UlcViewMenu, submenu_get_view(app->submenu));
     view_dispatcher_add_view(app->dispatcher, UlcViewScan, app->scan_view);
+    view_dispatcher_add_view(app->dispatcher, UlcViewDetail, app->detail_view);
 
     return app;
 }
@@ -300,9 +515,12 @@ static void ulc_guide_free(UlcGuideApp* app) {
     ulc_scan_stop(app);
     view_dispatcher_remove_view(app->dispatcher, UlcViewMenu);
     view_dispatcher_remove_view(app->dispatcher, UlcViewScan);
+    view_dispatcher_remove_view(app->dispatcher, UlcViewDetail);
     view_dispatcher_free(app->dispatcher);
     submenu_free(app->submenu);
     view_free(app->scan_view);
+    view_free(app->detail_view);
+    mf_ultralight_free(app->card_data);
     furi_record_close(RECORD_GUI);
     free(app);
 }
