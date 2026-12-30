@@ -285,7 +285,13 @@ static NfcCommand ulc_iso14443a_poller_callback(NfcGenericEvent event, void* con
         app->pages_read = 0;
         app->pages_total = 0;
         app->detected = true;
-        snprintf(app->status, sizeof(app->status), "ISO14443-A keycard");
+        if(app->auth_test_requested) {
+            app->auth_test_requested = false;
+            memset(app->known_key, 0, sizeof(app->known_key));
+            snprintf(app->status, sizeof(app->status), "Not Ultralight C");
+        } else {
+            snprintf(app->status, sizeof(app->status), "ISO14443-A keycard");
+        }
         view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
         return NfcCommandStop;
     } else if(poller_event->type == Iso14443_3aPollerEventTypeError) {
@@ -350,7 +356,7 @@ static void ulc_scan_draw(Canvas* canvas, void* context) {
     canvas_clear(canvas);
     canvas_set_color(canvas, ColorBlack);
     canvas_set_font(canvas, FontPrimary);
-    canvas_draw_str(canvas, 2, 10, "UL-C Card Reader");
+    canvas_draw_str(canvas, 2, 10, "NFC Card Reader");
     canvas_draw_line(canvas, 0, 14, 127, 14);
     canvas_set_font(canvas, FontSecondary);
 
@@ -373,9 +379,13 @@ static void ulc_scan_draw(Canvas* canvas, void* context) {
         canvas_draw_str(canvas, 2, 51, model->is_ultralight ?
                         (model->is_ultralight_c ? "MIFARE Ultralight C" : "MIFARE Ultralight") :
                         "ISO14443-A keycard");
-        char pages[24];
-        snprintf(pages, sizeof(pages), "Pages: %u / %u", model->pages_read, model->pages_total);
-        canvas_draw_str(canvas, 2, 62, pages);
+        if(model->is_ultralight) {
+            char pages[24];
+            snprintf(pages, sizeof(pages), "Pages: %u / %u", model->pages_read, model->pages_total);
+            canvas_draw_str(canvas, 2, 62, pages);
+        } else {
+            canvas_draw_str(canvas, 2, 62, "UID captured");
+        }
     } else if(!model->detected) {
         canvas_draw_str(canvas, 2, 42, "Hold card near back");
         canvas_draw_str(canvas, 2, 57, "BACK: cancel");
@@ -440,7 +450,9 @@ static void ulc_detail_draw(Canvas* canvas, void* context) {
             } else {
                 canvas_draw_str(canvas, 2, 48, "ISO14443-A / UID only");
             }
-            if(model->config_available) {
+            if(!model->page_data_available) {
+                canvas_draw_str(canvas, 2, 59, "No Ultralight pages");
+            } else if(model->config_available) {
                 snprintf(line, sizeof(line), "AUTH0 %02X ACCESS %02X", model->auth0, model->access);
                 canvas_draw_str(canvas, 2, 59, line);
             } else {
@@ -491,6 +503,13 @@ static void ulc_detail_tick(UlcGuideApp* app) {
     if(model->mode == UlcDetailPages) {
         memset(model->page, 0, sizeof(model->page));
         memset(model->page_ascii, 0, sizeof(model->page_ascii));
+    }
+    if(!model->page_data_available) {
+        model->lock0 = 0;
+        model->lock1 = 0;
+        model->auth0 = 0;
+        model->access = 0;
+        model->config_available = false;
     }
     if(model->has_card && app->card_data) {
         memcpy(model->atqa, app->atqa, sizeof(model->atqa));
