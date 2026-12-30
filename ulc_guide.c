@@ -195,7 +195,11 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
     } else if(mfu_event->type == MfUltralightPollerEventTypeReadSuccess) {
         ulc_copy_poller_data(app);
         app->read_complete = true;
-        if(app->auth_test_requested && app->card_data) {
+        if(app->auth_test_requested && !app->is_ultralight_c) {
+            app->auth_succeeded = false;
+            app->auth_failed = true;
+            snprintf(app->status, sizeof(app->status), "Not Ultralight C");
+        } else if(app->auth_test_requested && app->card_data) {
             app->auth_succeeded =
                 memcmp(&app->card_data->page[44], app->known_key, sizeof(app->known_key)) == 0;
             app->auth_failed = !app->auth_succeeded;
