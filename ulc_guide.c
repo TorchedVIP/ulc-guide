@@ -11,6 +11,7 @@
 #include <nfc/protocols/nfc_protocol.h>
 #include <nfc/protocols/mf_ultralight/mf_ultralight.h>
 #include <nfc/protocols/mf_ultralight/mf_ultralight_poller.h>
+#include <nfc/protocols/iso14443_3a/iso14443_3a_poller.h>
 #include <furi_hal_nfc.h>
 #include <stdio.h>
 #include <string.h>
@@ -37,6 +38,7 @@ typedef enum {
 typedef struct {
     UlcDetailMode mode;
     bool has_card;
+    bool page_data_available;
     bool field_active;
     bool field_error;
     bool field_present;
@@ -63,6 +65,7 @@ typedef struct {
     bool read_complete;
     bool uid_valid;
     bool is_ultralight_c;
+    bool is_ultralight;
     uint8_t uid_len;
     uint8_t uid[ULC_MAX_UID_LEN];
     uint16_t pages_read;
@@ -81,6 +84,10 @@ typedef struct {
     bool known_key_sent;
     bool auth_succeeded;
     bool auth_failed;
+    bool card_data_valid;
+    bool is_ultralight;
+    uint8_t atqa[2];
+    uint8_t sak;
     View* scan_view;
     View* detail_view;
     MfUltralightData* card_data;
@@ -123,6 +130,10 @@ static void ulc_copy_poller_data(UlcGuideApp* app) {
             app->uid_valid = true;
         }
         app->is_ultralight_c = (data->type == MfUltralightTypeMfulC);
+        app->is_ultralight = true;
+        app->card_data_valid = true;
+        memcpy(app->atqa, base->atqa, sizeof(app->atqa));
+        app->sak = base->sak;
         app->pages_read = data->pages_read;
         app->pages_total = data->pages_total;
         if(app->card_data) mf_ultralight_copy(app->card_data, data);
@@ -233,15 +244,58 @@ static void ulc_scanner_callback(NfcScannerEvent event, void* context) {
 
     app->protocol_event_pending = true;
     NfcProtocol selected = event.data.protocols[0];
+    bool has_ultralight = false;
+    bool has_iso14443a = false;
     for(size_t i = 0; i < event.data.protocol_num; i++) {
-        if(event.data.protocols[i] == NfcProtocolMfUltralight) {
-            selected = NfcProtocolMfUltralight;
-            break;
-        }
+        if(event.data.protocols[i] == NfcProtocolMfUltralight) has_ultralight = true;
+        if(event.data.protocols[i] == NfcProtocolIso14443_3a) has_iso14443a = true;
+    }
+    if(has_ultralight) {
+        selected = NfcProtocolMfUltralight;
+    } else if(has_iso14443a) {
+        selected = NfcProtocolIso14443_3a;
     }
 
     app->detected_protocol = selected;
     view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_PROTOCOL_FOUND);
+}
+
+static NfcCommand ulc_iso14443a_poller_callback(NfcGenericEvent event, void* context) {
+    UlcGuideApp* app = context;
+    furi_assert(event.protocol == NfcProtocolIso14443_3a);
+    Iso14443_3aPollerEvent* poller_event = event.event_data;
+
+    if(poller_event->type == Iso14443_3aPollerEventTypeReady) {
+        NfcDevice* device = nfc_device_alloc();
+        nfc_device_set_data(
+            device, NfcProtocolIso14443_3a, nfc_poller_get_data(app->poller));
+        const Iso14443_3aData* data =
+            nfc_device_get_data(device, NfcProtocolIso14443_3a);
+        if(data && data->uid_len > 0 && data->uid_len <= ULC_MAX_UID_LEN) {
+            memcpy(app->uid, data->uid, data->uid_len);
+            app->uid_len = data->uid_len;
+            app->uid_valid = true;
+            memcpy(app->atqa, data->atqa, sizeof(app->atqa));
+            app->sak = data->sak;
+        }
+        nfc_device_free(device);
+        app->card_data_valid = false;
+        app->is_ultralight = false;
+        app->is_ultralight_c = false;
+        app->pages_read = 0;
+        app->pages_total = 0;
+        app->detected = true;
+        snprintf(app->status, sizeof(app->status), "ISO14443-A keycard");
+        view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
+        return NfcCommandStop;
+    } else if(poller_event->type == Iso14443_3aPollerEventTypeError) {
+        app->detected = true;
+        snprintf(app->status, sizeof(app->status), "Card activation failed");
+        view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
+        return NfcCommandStop;
+    }
+
+    return NfcCommandContinue;
 }
 
 static void ulc_scan_stop_worker(UlcGuideApp* app) {
@@ -264,6 +318,10 @@ static void ulc_scan_start(UlcGuideApp* app) {
     app->pages_read = 0;
     app->pages_total = 0;
     app->is_ultralight_c = false;
+    app->is_ultralight = false;
+    app->card_data_valid = false;
+    memset(app->atqa, 0, sizeof(app->atqa));
+    app->sak = 0;
     snprintf(app->status, sizeof(app->status), "Searching...");
     app->scanning = true;
     app->protocol_event_pending = false;
@@ -312,8 +370,9 @@ static void ulc_scan_draw(Canvas* canvas, void* context) {
         }
         canvas_draw_str(canvas, 2, 39, "UID:");
         canvas_draw_str(canvas, 27, 39, uid_text);
-        canvas_draw_str(canvas, 2, 51, model->is_ultralight_c ? "MIFARE Ultralight C" :
-                                                               "MIFARE Ultralight");
+        canvas_draw_str(canvas, 2, 51, model->is_ultralight ?
+                        (model->is_ultralight_c ? "MIFARE Ultralight C" : "MIFARE Ultralight") :
+                        "ISO14443-A keycard");
         char pages[24];
         snprintf(pages, sizeof(pages), "Pages: %u / %u", model->pages_read, model->pages_total);
         canvas_draw_str(canvas, 2, 62, pages);
@@ -346,8 +405,8 @@ static void ulc_detail_draw(Canvas* canvas, void* context) {
     canvas_set_font(canvas, FontSecondary);
 
     if(model->mode == UlcDetailPages) {
-        if(!model->has_card) {
-            canvas_draw_str(canvas, 2, 31, "No card data yet");
+        if(!model->has_card || !model->page_data_available) {
+            canvas_draw_str(canvas, 2, 31, "No Ultralight page data");
             canvas_draw_str(canvas, 2, 46, "Run Read Ultralight");
         } else {
             char line[32];
@@ -375,8 +434,12 @@ static void ulc_detail_draw(Canvas* canvas, void* context) {
             canvas_draw_str(canvas, 29, 25, line);
             snprintf(line, sizeof(line), "ATQA %02X%02X SAK %02X", model->atqa[0], model->atqa[1], model->sak);
             canvas_draw_str(canvas, 2, 37, line);
-            snprintf(line, sizeof(line), "Pages %u/%u", model->pages_read, model->pages_total);
-            canvas_draw_str(canvas, 2, 48, line);
+            if(model->page_data_available) {
+                snprintf(line, sizeof(line), "Pages %u/%u", model->pages_read, model->pages_total);
+                canvas_draw_str(canvas, 2, 48, line);
+            } else {
+                canvas_draw_str(canvas, 2, 48, "ISO14443-A / UID only");
+            }
             if(model->config_available) {
                 snprintf(line, sizeof(line), "AUTH0 %02X ACCESS %02X", model->auth0, model->access);
                 canvas_draw_str(canvas, 2, 59, line);
@@ -412,7 +475,8 @@ static void ulc_detail_draw(Canvas* canvas, void* context) {
 static void ulc_detail_tick(UlcGuideApp* app) {
     UlcDetailModel* model = view_get_model(app->detail_view);
     model->mode = app->detail_mode;
-    model->has_card = app->uid_valid && app->card_data;
+    model->has_card = app->uid_valid;
+    model->page_data_available = app->card_data_valid;
     model->field_active = app->field_monitor_active;
     model->field_error = app->field_monitor_error;
     model->field_present = app->field_monitor_active && furi_hal_nfc_field_is_present();
@@ -429,12 +493,9 @@ static void ulc_detail_tick(UlcGuideApp* app) {
         memset(model->page_ascii, 0, sizeof(model->page_ascii));
     }
     if(model->has_card && app->card_data) {
-        const Iso14443_3aData* base = app->card_data->iso14443_3a_data;
-        if(base) {
-            memcpy(model->atqa, base->atqa, sizeof(model->atqa));
-            model->sak = base->sak;
-        }
-        if(model->mode == UlcDetailPages &&
+        memcpy(model->atqa, app->atqa, sizeof(model->atqa));
+        model->sak = app->sak;
+        if(model->page_data_available && model->mode == UlcDetailPages &&
            ulc_page_index_valid(model->page_index, app->pages_read)) {
             memcpy(model->page, app->card_data->page[model->page_index].data, 4);
             for(size_t i = 0; i < 4; i++) {
@@ -443,15 +504,17 @@ static void ulc_detail_tick(UlcGuideApp* app) {
             }
             model->page_ascii[4] = '\0';
         }
-        if(app->card_data->pages_read > 2) {
+        if(model->page_data_available && app->card_data->pages_read > 2) {
             model->lock0 = app->card_data->page[2].data[2];
             model->lock1 = app->card_data->page[2].data[3];
         }
         model->config_available = false;
         MfUltralightConfigPages* config = NULL;
-        uint16_t config_page = mf_ultralight_get_config_page_num(app->card_data->type);
+        uint16_t config_page = model->page_data_available ?
+                               mf_ultralight_get_config_page_num(app->card_data->type) : 0;
         uint16_t config_pages = sizeof(MfUltralightConfigPages) / MF_ULTRALIGHT_PAGE_SIZE;
-        if(config_page > 0 && app->card_data->pages_read >= config_page + config_pages &&
+        if(model->page_data_available && config_page > 0 &&
+           app->card_data->pages_read >= config_page + config_pages &&
            mf_ultralight_get_config_page(app->card_data, &config)) {
             model->auth0 = config->auth0;
             model->access = config->access.value;
@@ -547,6 +610,7 @@ static void ulc_scan_tick(void* context) {
     model->read_complete = app->read_complete;
     model->uid_valid = app->uid_valid;
     model->is_ultralight_c = app->is_ultralight_c;
+    model->is_ultralight = app->is_ultralight;
     model->uid_len = app->uid_len;
     model->pages_read = app->pages_read;
     model->pages_total = app->pages_total;
@@ -629,6 +693,10 @@ static bool ulc_custom_event_callback(void* context, uint32_t event) {
             app->poller = nfc_poller_alloc(app->nfc, NfcProtocolMfUltralight);
             snprintf(app->status, sizeof(app->status), "Selecting card...");
             nfc_poller_start(app->poller, ulc_mful_poller_callback, app);
+        } else if(app->detected_protocol == NfcProtocolIso14443_3a) {
+            app->poller = nfc_poller_alloc(app->nfc, NfcProtocolIso14443_3a);
+            snprintf(app->status, sizeof(app->status), "Reading keycard UID...");
+            nfc_poller_start(app->poller, ulc_iso14443a_poller_callback, app);
         } else {
             app->detected = true;
             snprintf(app->status, sizeof(app->status), "Unsupported card type");
@@ -660,7 +728,7 @@ static UlcGuideApp* ulc_guide_alloc(void) {
     app->detail_view = view_alloc();
 
     submenu_set_header(app->submenu, "UL-C Guide");
-    submenu_add_item(app->submenu, "Read Ultralight Card", 0, ulc_menu_callback, app);
+    submenu_add_item(app->submenu, "Read NFC Card", 0, ulc_menu_callback, app);
     submenu_add_item(app->submenu, "Page Viewer", 1, ulc_menu_callback, app);
     submenu_add_item(app->submenu, "Card Diagnostics", 2, ulc_menu_callback, app);
     submenu_add_item(app->submenu, "RF Field Monitor", 3, ulc_menu_callback, app);
