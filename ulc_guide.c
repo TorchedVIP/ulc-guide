@@ -3,6 +3,7 @@
 #include <gui/view.h>
 #include <gui/view_dispatcher.h>
 #include <gui/modules/submenu.h>
+#include <gui/modules/text_input.h>
 #include <nfc/nfc.h>
 #include <nfc/nfc_scanner.h>
 #include <nfc/nfc_poller.h>
@@ -22,6 +23,7 @@ typedef enum {
     UlcViewMenu,
     UlcViewScan,
     UlcViewDetail,
+    UlcViewKeyInput,
 } UlcViewId;
 
 typedef enum {
@@ -71,6 +73,12 @@ typedef struct {
     Gui* gui;
     ViewDispatcher* dispatcher;
     Submenu* submenu;
+    TextInput* key_input;
+    char key_text[33];
+    uint8_t known_key[MF_ULTRALIGHT_C_AUTH_DES_KEY_SIZE];
+    bool auth_test_requested;
+    bool auth_succeeded;
+    bool auth_failed;
     View* scan_view;
     View* detail_view;
     MfUltralightData* card_data;
@@ -126,22 +134,46 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
     MfUltralightPollerEvent* mfu_event = event.event_data;
 
     if(mfu_event->type == MfUltralightPollerEventTypeAuthRequest) {
-        // Read only pages that the card exposes without authentication.
-        // Do not guess keys or attempt to defeat access controls.
-        mfu_event->data->auth_context.skip_auth = true;
-
         ulc_copy_poller_data(app);
         app->detected = true;
-        snprintf(app->status, sizeof(app->status), "Card selected");
+        if(app->auth_test_requested) {
+            memcpy(
+                mfu_event->data->auth_context.tdes_key.data,
+                app->known_key,
+                sizeof(app->known_key));
+            mfu_event->data->auth_context.skip_auth = false;
+            snprintf(app->status, sizeof(app->status), "Testing known key...");
+        } else {
+            // Ordinary reads never guess keys or bypass access controls.
+            mfu_event->data->auth_context.skip_auth = true;
+            snprintf(app->status, sizeof(app->status), "Card selected");
+        }
         view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
+    } else if(mfu_event->type == MfUltralightPollerEventTypeAuthSuccess) {
+        app->auth_succeeded = true;
+        app->auth_failed = false;
+        ulc_copy_poller_data(app);
+        snprintf(app->status, sizeof(app->status), "3DES auth OK");
+        view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
+    } else if(mfu_event->type == MfUltralightPollerEventTypeAuthFailed) {
+        app->auth_failed = true;
+        app->auth_succeeded = false;
+        app->auth_test_requested = false;
+        snprintf(app->status, sizeof(app->status), "3DES auth failed");
+        view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
+        return NfcCommandStop;
     } else if(mfu_event->type == MfUltralightPollerEventTypeReadSuccess) {
         ulc_copy_poller_data(app);
         app->read_complete = true;
-        snprintf(app->status, sizeof(app->status), "Read finished");
+        snprintf(app->status, sizeof(app->status), app->auth_succeeded ?
+                 "Auth OK / read done" : "Read finished");
+        app->auth_test_requested = false;
         view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
         return NfcCommandStop;
     } else if(mfu_event->type == MfUltralightPollerEventTypeReadFailed) {
-        snprintf(app->status, sizeof(app->status), "Read incomplete");
+        snprintf(app->status, sizeof(app->status), app->auth_succeeded ?
+                 "Auth OK; read partial" : "Read incomplete");
+        app->auth_test_requested = false;
         view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
         return NfcCommandStop;
     }
@@ -439,10 +471,57 @@ static void ulc_scan_tick(void* context) {
     ulc_detail_tick(app);
 }
 
+static uint8_t ulc_hex_nibble(char c) {
+    if(c >= '0' && c <= '9') return (uint8_t)(c - '0');
+    if(c >= 'a' && c <= 'f') return (uint8_t)(c - 'a' + 10);
+    if(c >= 'A' && c <= 'F') return (uint8_t)(c - 'A' + 10);
+    return 0xFF;
+}
+
+static bool ulc_key_input_validator(const char* text, FuriString* error, void* context) {
+    UNUSED(context);
+    if(strlen(text) != 32) {
+        furi_string_set(error, "Enter exactly 32 hex characters");
+        return false;
+    }
+    for(size_t i = 0; i < 32; i++) {
+        if(ulc_hex_nibble(text[i]) == 0xFF) {
+            furi_string_set(error, "Only hexadecimal characters");
+            return false;
+        }
+    }
+    return true;
+}
+
+static void ulc_key_input_done(void* context) {
+    UlcGuideApp* app = context;
+    for(size_t i = 0; i < sizeof(app->known_key); i++) {
+        app->known_key[i] = (uint8_t)(
+            (ulc_hex_nibble(app->key_text[i * 2]) << 4) |
+            ulc_hex_nibble(app->key_text[i * 2 + 1]));
+    }
+    app->auth_test_requested = true;
+    app->auth_succeeded = false;
+    app->auth_failed = false;
+    view_dispatcher_switch_to_view(app->dispatcher, UlcViewScan);
+}
+
+static uint32_t ulc_key_input_previous(void* context) {
+    UNUSED(context);
+    return UlcViewMenu;
+}
+
 static void ulc_menu_callback(void* context, uint32_t index) {
     UlcGuideApp* app = context;
     if(index == 0) {
+        app->auth_test_requested = false;
         view_dispatcher_switch_to_view(app->dispatcher, UlcViewScan);
+    } else if(index == 6) {
+        memset(app->key_text, 0, sizeof(app->key_text));
+        text_input_set_header_text(app->key_input, "UL-C 3DES key (32 hex)");
+        text_input_set_result_callback(
+            app->key_input, ulc_key_input_done, app, app->key_text, sizeof(app->key_text), true);
+        view_dispatcher_switch_to_view(app->dispatcher, UlcViewKeyInput);
     } else {
         app->detail_mode = (UlcDetailMode)(index - 1);
         view_dispatcher_switch_to_view(app->dispatcher, UlcViewDetail);
@@ -485,6 +564,7 @@ static UlcGuideApp* ulc_guide_alloc(void) {
     app->gui = furi_record_open(RECORD_GUI);
     app->dispatcher = view_dispatcher_alloc();
     app->submenu = submenu_alloc();
+    app->key_input = text_input_alloc();
     app->scan_view = view_alloc();
     app->detail_view = view_alloc();
 
@@ -495,6 +575,9 @@ static UlcGuideApp* ulc_guide_alloc(void) {
     submenu_add_item(app->submenu, "RF Field Monitor", 3, ulc_menu_callback, app);
     submenu_add_item(app->submenu, "Skimmer Sweep", 4, ulc_menu_callback, app);
     submenu_add_item(app->submenu, "Self-Test", 5, ulc_menu_callback, app);
+    submenu_add_item(app->submenu, "3DES Known-Key Test", 6, ulc_menu_callback, app);
+    text_input_set_minimum_length(app->key_input, 32);
+    text_input_set_validator(app->key_input, ulc_key_input_validator, app);
     app->card_data = mf_ultralight_alloc();
 
     view_allocate_model(app->scan_view, ViewModelTypeLockFree, sizeof(UlcScanModel));
@@ -520,6 +603,7 @@ static UlcGuideApp* ulc_guide_alloc(void) {
     view_dispatcher_add_view(app->dispatcher, UlcViewMenu, submenu_get_view(app->submenu));
     view_dispatcher_add_view(app->dispatcher, UlcViewScan, app->scan_view);
     view_dispatcher_add_view(app->dispatcher, UlcViewDetail, app->detail_view);
+    view_dispatcher_add_view(app->dispatcher, UlcViewKeyInput, text_input_get_view(app->key_input));
 
     return app;
 }
@@ -529,8 +613,10 @@ static void ulc_guide_free(UlcGuideApp* app) {
     view_dispatcher_remove_view(app->dispatcher, UlcViewMenu);
     view_dispatcher_remove_view(app->dispatcher, UlcViewScan);
     view_dispatcher_remove_view(app->dispatcher, UlcViewDetail);
+    view_dispatcher_remove_view(app->dispatcher, UlcViewKeyInput);
     view_dispatcher_free(app->dispatcher);
     submenu_free(app->submenu);
+    text_input_free(app->key_input);
     view_free(app->scan_view);
     view_free(app->detail_view);
     mf_ultralight_free(app->card_data);
