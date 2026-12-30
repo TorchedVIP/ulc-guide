@@ -11,7 +11,12 @@ The native Flipper submenu keeps each function independently selectable:
 - **Card Diagnostics** — displays UID, ATQA, and SAK for ISO14443-A cards; for Ultralight tags it also displays pages read/total, static lock bytes, and AUTH0/ACCESS configuration when those pages were exposed.
 - **MIFARE Classic skimmer** — not implemented yet. The previous RF field monitor and Skimmer Sweep were the same passive field detector and have been removed rather than presented as two different functions.
 - **Self-Test** — runs the app's software UID-length checks. Hardware checks require physical tags and a separate test pass.
-- **3DES Known-Key Test** — accepts one 16-byte (32 hex character) key from the operator and tests it against an Ultralight C card only. It does not guess, enumerate, recover, or store keys persistently.
+- **3DES Known-Key Test** — accepts one 16-byte (32 hex character) key from the operator and supplies it to the native Ultralight C 3DES authentication context. It does not use the dictionary-attack mode, compare key bytes with card memory, guess, enumerate, recover, or store keys persistently.
+
+## Current implementation status
+
+- The native read, page viewer, diagnostics, software self-test, and operator-supplied 3DES authentication path are present in the current app source. The 3DES callback now uses the firmware poller's `tdes_key` authentication field rather than the dictionary-attack interface.
+- Passive ISO14443-A sniffing, trace decoding, and trace save/open are not implemented yet. The NFC Sniff project uses a large DMA ring, trace arena, and decoder workspace; those allocations must be redesigned and measured before integrating it. This app must not reserve sniff memory during normal use.
 
 ## Safety and limits
 
