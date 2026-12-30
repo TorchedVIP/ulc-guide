@@ -1,37 +1,32 @@
 # UL-C Guide
 
-UL-C Guide is a button-driven MIFARE Ultralight C (MF0ICU2) reference with
-an NFC reader-field detector for Flipper Zero.
+UL-C Guide is a compact Flipper Zero utility for MIFARE Ultralight C
+development and NFC field diagnostics.
 
-## In-app topics
+## Menu
 
-- **Overview:** interface, UID, page count, and user-memory capacity.
-- **Memory map:** manufacturer/lock bytes, OTP, user pages, counter,
-  configuration, and key-page locations.
-- **3DES authentication:** a high-level explanation of mutual challenge-response.
-- **Access protection:** the roles of AUTH0 and AUTH1.
-- **Locks and counter:** irreversible lock behavior and the one-way counter.
-- **Diagnostics:** basic reader/tag compatibility checks.
-- **NFC Field Monitor:** passively detects a nearby ISO14443-A reader's RF
-  carrier using the Flipper NFC chip's external field detector.
+The app uses Flipper's native Submenu view, so Up/Down selection, scrolling,
+OK activation, and Back navigation behave like built-in Flipper applications.
+The static reference/topic pages have been removed.
 
-## NFC monitor scope
+Current tool:
+- **NFC Field Monitor:** detects an active reader's 13.56 MHz RF field using
+  the Flipper NFC chip's external-field detector and counts field transitions.
+
+## NFC field monitor scope
 
 The monitor detects an active reader field. It does not detect an unpowered
 passive card by itself, identify the card, or decode NFC commands and responses.
-A full protocol sniffer is a separate capability and must not be confused with
-RF field detection.
+It is an RF field detector, not a passive packet sniffer.
 
 The app does not recover keys, extract credentials, bypass authentication,
 or modify card memory.
 
 ## Controls
 
-- **Up / Down:** move through the menu.
-- **OK:** open the selected topic or start the field monitor.
-- **Back:** return to the menu, stop the monitor, or exit.
-
-The menu uses the full display area; there is no on-screen button legend.
+- **Up / Down:** navigate the native scrolling menu.
+- **OK:** launch the selected tool.
+- **Back:** return from a tool or exit from the main menu.
 
 ## Build
 
@@ -46,8 +41,3 @@ the `ulc-guide-fap` Actions artifact.
 
 The app targets the release uFBT SDK. Verify compatibility with the exact
 Unleashed firmware build installed on your Flipper Zero.
-
-## Reference
-
-Memory organization and authentication configuration are based on NXP's
-[MIFARE Ultralight C (MF0ICU2) documentation](https://docs.nxp.com/bundle/MF0ICU2/page/topics/memory_organization.html).
