@@ -27,6 +27,8 @@ App(
     ],
     fap_category="NFC",
     fap_version="1.0",
+    fap_icon="nfc_sniff/images/icon.png",
+    fap_icon_assets="nfc_sniff/images",
     fap_author="Torron; integrated into UL-C Guide by TorchedVIP",
     fap_description="Passive NFC traffic diagnostics for ISO14443-A/B, ISO15693 and FeliCa",
 )
