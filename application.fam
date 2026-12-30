@@ -4,11 +4,12 @@ App(
     apptype=FlipperAppType.EXTERNAL,
     entry_point="ulc_guide_app",
     stack_size=4 * 1024,
+    sources=["ulc_guide.c"],
     fap_category="NFC",
 )
 
-# NFC Sniff is kept as a separate app so its DMA ring and decoder workspace are
-# allocated only while the operator runs a capture, not during normal UL-C Guide use.
+# NFC Sniff is a separate FAP so its DMA ring and decoder workspace are allocated
+# only while a capture is running, not during normal UL-C Guide use.
 App(
     appid="nfc_sniff",
     name="NFC Sniff",
@@ -35,11 +36,7 @@ App(
     apptype=FlipperAppType.PLUGIN,
     entry_point="sniff_plugin_entry",
     requires=["nfc_sniff"],
-    sources=[
-        "nfc_sniff/protocols/plugin.c",
-        "nfc_sniff/protocols/iso14443a/iso14443a_decode.c",
-        "nfc_sniff/protocols/iso14443a/iso14443a_messages.c",
-    ],
+    sources=["nfc_sniff/protocols/plugin.c", "nfc_sniff/protocols/iso14443a/iso14443a_decode.c", "nfc_sniff/protocols/iso14443a/iso14443a_messages.c"],
     fal_embedded=True,
 )
 
@@ -48,11 +45,7 @@ App(
     apptype=FlipperAppType.PLUGIN,
     entry_point="sniff_plugin_entry",
     requires=["nfc_sniff"],
-    sources=[
-        "nfc_sniff/protocols/plugin.c",
-        "nfc_sniff/protocols/iso14443b/iso14443b_decode.c",
-        "nfc_sniff/protocols/iso14443b/iso14443b_messages.c",
-    ],
+    sources=["nfc_sniff/protocols/plugin.c", "nfc_sniff/protocols/iso14443b/iso14443b_decode.c", "nfc_sniff/protocols/iso14443b/iso14443b_messages.c"],
     fal_embedded=True,
 )
 
@@ -61,11 +54,7 @@ App(
     apptype=FlipperAppType.PLUGIN,
     entry_point="sniff_plugin_entry",
     requires=["nfc_sniff"],
-    sources=[
-        "nfc_sniff/protocols/plugin.c",
-        "nfc_sniff/protocols/iso15693/iso15693_decode.c",
-        "nfc_sniff/protocols/iso15693/iso15693_messages.c",
-    ],
+    sources=["nfc_sniff/protocols/plugin.c", "nfc_sniff/protocols/iso15693/iso15693_decode.c", "nfc_sniff/protocols/iso15693/iso15693_messages.c"],
     fal_embedded=True,
 )
 
@@ -74,10 +63,6 @@ App(
     apptype=FlipperAppType.PLUGIN,
     entry_point="sniff_plugin_entry",
     requires=["nfc_sniff"],
-    sources=[
-        "nfc_sniff/protocols/plugin.c",
-        "nfc_sniff/protocols/felica/felica_decode.c",
-        "nfc_sniff/protocols/felica/felica_messages.c",
-    ],
+    sources=["nfc_sniff/protocols/plugin.c", "nfc_sniff/protocols/felica/felica_decode.c", "nfc_sniff/protocols/felica/felica_messages.c"],
     fal_embedded=True,
 )
