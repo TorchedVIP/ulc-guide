@@ -162,7 +162,7 @@ int32_t ulc_guide_app(void* p) {
             if(!app->showing_topic && app->selected > 0) app->selected--;
             break;
         case InputKeyDown:
-            if(!app->showing_topic && app->selected + 1 < TOPIC_COUNT) app->selected++;
+            if(!app->showing_topic && app->selected < (uint8_t)(TOPIC_COUNT - 1U)) app->selected++;
             break;
         case InputKeyOk:
             if(!app->showing_topic) app->showing_topic = true;
