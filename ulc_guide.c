@@ -248,9 +248,7 @@ static bool ulc_uid_length_valid(uint8_t length) {
 }
 
 static void ulc_detail_draw(Canvas* canvas, void* context) {
-    UNUSED(context);
-    UlcGuideApp* app = context;
-    const UlcDetailModel* model = view_get_model(app->detail_view);
+    const UlcDetailModel* model = context;
     canvas_clear(canvas);
     canvas_set_color(canvas, ColorBlack);
     canvas_set_font(canvas, FontPrimary);
