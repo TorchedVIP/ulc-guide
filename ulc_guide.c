@@ -1,41 +1,35 @@
 #include <furi.h>
 #include <furi_hal_nfc.h>
 #include <gui/gui.h>
-#include <gui/view_port.h>
-#include <gui/canvas.h>
+#include <gui/view.h>
+#include <gui/view_dispatcher.h>
+#include <gui/modules/submenu.h>
 #include <input/input.h>
 
-typedef struct {
-    const char* title;
-    const char* lines[5];
-} UlcTopic;
+typedef enum {
+    UlcViewMenu,
+    UlcViewMonitor,
+} UlcViewId;
 
 typedef struct {
-    FuriMessageQueue* input_queue;
-    ViewPort* view_port;
+    bool ready;
+    bool field_present;
+    uint32_t field_on_count;
+    uint32_t field_off_count;
+} UlcMonitorModel;
+
+typedef struct {
     Gui* gui;
+    ViewDispatcher* dispatcher;
+    Submenu* submenu;
+    View* monitor_view;
     FuriThread* nfc_thread;
-    uint8_t selected;
-    bool showing_topic;
-    bool showing_monitor;
-    volatile bool running;
+    volatile bool nfc_running;
     volatile bool nfc_ready;
     volatile bool field_present;
     volatile uint32_t field_on_count;
     volatile uint32_t field_off_count;
 } UlcGuideApp;
-
-static const UlcTopic topics[] = {
-    {"Overview", {"13.56 MHz, ISO14443-A", "7-byte UID; 48 pages", "4 bytes/page (192 B)", "Pages 04-27: user data", "144 bytes of user space"}},
-    {"Memory map", {"00-02: UID and locks", "03: OTP bytes", "04-27: user memory", "28: lock; 29: counter", "2A-2B config; 2C-2F key"}},
-    {"3DES authentication", {"Mutual challenge-response", "with 2-key 3DES (16-byte", "secret). Both sides prove", "key possession; secret is", "not sent as plaintext."}},
-    {"Access protection", {"AUTH0: first protected page", "AUTH1: write-only or", "read/write restriction.", "Settings control which", "pages need authentication."}},
-    {"Locks and counter", {"Lock bits can make pages", "permanently read-only.", "Page 41: 16-bit counter.", "One-way: increments only;", "cannot be decremented."}},
-    {"Diagnostics", {"Confirm tag type; similar", "tags have different maps.", "Check reader support and", "tag placement before", "interpreting read failures."}},
-};
-
-#define TOPIC_COUNT (sizeof(topics) / sizeof(topics[0]))
-#define MENU_COUNT (TOPIC_COUNT + 1U)
 
 static int32_t ulc_nfc_worker(void* context) {
     UlcGuideApp* app = context;
@@ -50,7 +44,7 @@ static int32_t ulc_nfc_worker(void* context) {
     app->nfc_ready = true;
 
     bool previous = false;
-    while(app->running) {
+    while(app->nfc_running) {
         bool present = furi_hal_nfc_field_is_present();
         if(present != previous) {
             previous = present;
@@ -75,8 +69,7 @@ static void ulc_monitor_start(UlcGuideApp* app) {
     app->field_on_count = 0;
     app->field_off_count = 0;
     app->nfc_ready = false;
-    app->running = true;
-    app->showing_monitor = true;
+    app->nfc_running = true;
 
     app->nfc_thread = furi_thread_alloc_ex("UlcNfcMonitor", 2048, ulc_nfc_worker, app);
     furi_thread_start(app->nfc_thread);
@@ -84,134 +77,130 @@ static void ulc_monitor_start(UlcGuideApp* app) {
 
 static void ulc_monitor_stop(UlcGuideApp* app) {
     if(app->nfc_thread) {
-        app->running = false;
+        app->nfc_running = false;
         furi_thread_join(app->nfc_thread);
         furi_thread_free(app->nfc_thread);
         app->nfc_thread = NULL;
     }
-    app->showing_monitor = false;
 }
 
-static void ulc_guide_draw(Canvas* canvas, void* context) {
-    UlcGuideApp* app = context;
+static void ulc_monitor_draw(Canvas* canvas, void* model) {
+    const UlcMonitorModel* state = model;
     canvas_clear(canvas);
     canvas_set_color(canvas, ColorBlack);
     canvas_set_font(canvas, FontPrimary);
+    canvas_draw_str(canvas, 2, 10, "NFC Field Monitor");
+    canvas_draw_line(canvas, 0, 14, 127, 14);
 
-    if(app->showing_monitor) {
-        canvas_draw_str(canvas, 2, 10, "NFC Field Monitor");
-        canvas_draw_line(canvas, 0, 13, 127, 13);
-        canvas_set_font(canvas, FontSecondary);
-        if(!app->nfc_ready) {
-            canvas_draw_str(canvas, 2, 29, "Starting NFC hardware...");
-        } else {
-            canvas_draw_str(canvas, 2, 25, app->field_present ? "Reader field: DETECTED" : "Reader field: absent");
-            char line[24];
-            snprintf(line, sizeof(line), "Field ON: %lu", (unsigned long)app->field_on_count);
-            canvas_draw_str(canvas, 2, 39, line);
-            snprintf(line, sizeof(line), "Field OFF: %lu", (unsigned long)app->field_off_count);
-            canvas_draw_str(canvas, 2, 49, line);
-            canvas_draw_str(canvas, 2, 61, "Back to stop");
-        }
-    } else if(app->showing_topic) {
-        const UlcTopic* topic = &topics[app->selected];
-        canvas_draw_str(canvas, 2, 10, topic->title);
-        canvas_draw_line(canvas, 0, 13, 127, 13);
-        canvas_set_font(canvas, FontSecondary);
-        for(uint8_t i = 0; i < 5; i++) {
-            canvas_draw_str(canvas, 2, (uint8_t)(25 + (i * 8)), topic->lines[i]);
-        }
+    canvas_set_font(canvas, FontSecondary);
+    if(!state->ready) {
+        canvas_draw_str(canvas, 2, 31, "Starting NFC hardware...");
     } else {
-        canvas_draw_str(canvas, 2, 10, "UL-C Guide");
-        canvas_draw_line(canvas, 0, 13, 127, 13);
-        canvas_set_font(canvas, FontSecondary);
-
-        uint8_t first = 0;
-        if(app->selected > 4) first = app->selected - 4;
-
-        for(uint8_t row = 0; row < 5; row++) {
-            uint8_t index = first + row;
-            if(index >= MENU_COUNT) break;
-
-            uint8_t y = (uint8_t)(22 + (row * 9));
-            if(index == app->selected) {
-                canvas_draw_box(canvas, 0, (uint8_t)(y - 8), 127, 10);
-                canvas_set_color(canvas, ColorWhite);
-            }
-            canvas_draw_str(canvas, 4, y, index == TOPIC_COUNT ? "NFC Field Monitor" : topics[index].title);
-            canvas_set_color(canvas, ColorBlack);
-        }
+        canvas_draw_str(
+            canvas, 2, 29, state->field_present ? "Reader field: DETECTED" : "Reader field: absent");
+        char line[24];
+        snprintf(line, sizeof(line), "Field ON: %lu", (unsigned long)state->field_on_count);
+        canvas_draw_str(canvas, 2, 43, line);
+        snprintf(line, sizeof(line), "Field OFF: %lu", (unsigned long)state->field_off_count);
+        canvas_draw_str(canvas, 2, 55, line);
     }
 }
 
-static void ulc_guide_input(InputEvent* event, void* context) {
+static bool ulc_monitor_input(InputEvent* event, void* context) {
+    UNUSED(context);
+    return event->key == InputKeyBack && event->type == InputTypeShort;
+}
+
+static void ulc_monitor_enter(void* context) {
     UlcGuideApp* app = context;
-    if(event->type != InputTypeShort) return;
+    ulc_monitor_start(app);
+}
 
-    if(event->key == InputKeyUp || event->key == InputKeyDown ||
-       event->key == InputKeyOk || event->key == InputKeyBack) {
-        furi_message_queue_put(app->input_queue, event, 0);
+static void ulc_monitor_exit(void* context) {
+    UlcGuideApp* app = context;
+    ulc_monitor_stop(app);
+}
+
+static void ulc_monitor_tick(void* context) {
+    UlcGuideApp* app = context;
+    UlcMonitorModel* model = view_get_model(app->monitor_view);
+    model->ready = app->nfc_ready;
+    model->field_present = app->field_present;
+    model->field_on_count = app->field_on_count;
+    model->field_off_count = app->field_off_count;
+    view_commit_model(app->monitor_view, true);
+}
+
+static void ulc_menu_callback(void* context, uint32_t index) {
+    UlcGuideApp* app = context;
+    if(index == 0) {
+        view_dispatcher_switch_to_view(app->dispatcher, UlcViewMonitor);
     }
 }
 
-int32_t ulc_guide_app(void* p) {
-    UNUSED(p);
+static uint32_t ulc_monitor_previous(void* context) {
+    UNUSED(context);
+    return UlcViewMenu;
+}
+
+static bool ulc_navigation_callback(void* context) {
+    UlcGuideApp* app = context;
+    view_dispatcher_stop(app->dispatcher);
+    return true;
+}
+
+static UlcGuideApp* ulc_guide_alloc(void) {
     UlcGuideApp* app = malloc(sizeof(UlcGuideApp));
     furi_check(app);
 
-    app->input_queue = furi_message_queue_alloc(8, sizeof(InputEvent));
-    app->view_port = view_port_alloc();
     app->gui = furi_record_open(RECORD_GUI);
+    app->dispatcher = view_dispatcher_alloc();
+    app->submenu = submenu_alloc();
+    app->monitor_view = view_alloc();
     app->nfc_thread = NULL;
-    app->selected = 0;
-    app->showing_topic = false;
-    app->showing_monitor = false;
-    app->running = false;
+    app->nfc_running = false;
     app->nfc_ready = false;
     app->field_present = false;
     app->field_on_count = 0;
     app->field_off_count = 0;
 
-    view_port_draw_callback_set(app->view_port, ulc_guide_draw, app);
-    view_port_input_callback_set(app->view_port, ulc_guide_input, app);
-    gui_add_view_port(app->gui, app->view_port, GuiLayerFullscreen);
+    submenu_set_header(app->submenu, "UL-C Guide");
+    submenu_add_item(app->submenu, "NFC Field Monitor", 0, ulc_menu_callback, app);
 
-    InputEvent event;
-    while(true) {
-        FuriStatus status = furi_message_queue_get(
-            app->input_queue, &event, app->showing_monitor ? 100 : FuriWaitForever);
-        if(status != FuriStatusOk) {
-            if(app->showing_monitor) view_port_update(app->view_port);
-            continue;
-        }
+    view_allocate_model(app->monitor_view, ViewModelTypeLockFree, sizeof(UlcMonitorModel));
+    view_set_context(app->monitor_view, app);
+    view_set_draw_callback(app->monitor_view, ulc_monitor_draw);
+    view_set_input_callback(app->monitor_view, ulc_monitor_input);
+    view_set_enter_callback(app->monitor_view, ulc_monitor_enter);
+    view_set_exit_callback(app->monitor_view, ulc_monitor_exit);
+    view_set_previous_callback(app->monitor_view, ulc_monitor_previous);
 
-        if(app->showing_monitor) {
-            if(event.key == InputKeyBack) ulc_monitor_stop(app);
-        } else if(event.key == InputKeyUp) {
-            if(!app->showing_topic && app->selected > 0) app->selected--;
-        } else if(event.key == InputKeyDown) {
-            if(!app->showing_topic && app->selected < (uint8_t)(MENU_COUNT - 1U)) app->selected++;
-        } else if(event.key == InputKeyOk) {
-            if(!app->showing_topic && app->selected == (uint8_t)TOPIC_COUNT) {
-                ulc_monitor_start(app);
-            } else if(!app->showing_topic) {
-                app->showing_topic = true;
-            }
-        } else if(event.key == InputKeyBack) {
-            if(app->showing_topic) {
-                app->showing_topic = false;
-            } else {
-                break;
-            }
-        }
-        view_port_update(app->view_port);
-    }
+    view_dispatcher_set_event_callback_context(app->dispatcher, app);
+    view_dispatcher_set_navigation_event_callback(app->dispatcher, ulc_navigation_callback);
+    view_dispatcher_set_tick_event_callback(app->dispatcher, ulc_monitor_tick, 100);
+    view_dispatcher_attach_to_gui(app->dispatcher, app->gui, ViewDispatcherTypeFullscreen);
+    view_dispatcher_add_view(app->dispatcher, UlcViewMenu, submenu_get_view(app->submenu));
+    view_dispatcher_add_view(app->dispatcher, UlcViewMonitor, app->monitor_view);
 
+    return app;
+}
+
+static void ulc_guide_free(UlcGuideApp* app) {
     ulc_monitor_stop(app);
-    gui_remove_view_port(app->gui, app->view_port);
-    view_port_free(app->view_port);
+    view_dispatcher_remove_view(app->dispatcher, UlcViewMenu);
+    view_dispatcher_remove_view(app->dispatcher, UlcViewMonitor);
+    view_dispatcher_free(app->dispatcher);
+    submenu_free(app->submenu);
+    view_free(app->monitor_view);
     furi_record_close(RECORD_GUI);
-    furi_message_queue_free(app->input_queue);
     free(app);
+}
+
+int32_t ulc_guide_app(void* p) {
+    UNUSED(p);
+    UlcGuideApp* app = ulc_guide_alloc();
+    view_dispatcher_switch_to_view(app->dispatcher, UlcViewMenu);
+    view_dispatcher_run(app->dispatcher);
+    ulc_guide_free(app);
     return 0;
 }
