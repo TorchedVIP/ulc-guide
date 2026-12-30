@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "../../sniff_decoder.h"
+#include "../sniff_decoder.h"
 #include <flipper_application/flipper_application.h>
 
 /* The plugin's side of sniff_decoder.h, the same for every protocol. */
