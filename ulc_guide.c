@@ -85,6 +85,7 @@ typedef struct {
     View* detail_view;
     MfUltralightData* card_data;
     UlcDetailMode detail_mode;
+    bool detail_active;
     bool field_monitor_active;
     bool field_monitor_acquired;
     bool field_monitor_error;
@@ -474,6 +475,7 @@ static bool ulc_detail_input(InputEvent* event, void* context) {
 
 static void ulc_detail_enter(void* context) {
     UlcGuideApp* app = context;
+    app->detail_active = true;
     if(app->detail_mode == UlcDetailFieldMonitor || app->detail_mode == UlcDetailSkimmerSweep) {
         app->field_events = 0;
         app->field_monitor_acquired =
@@ -491,6 +493,7 @@ static void ulc_detail_enter(void* context) {
 
 static void ulc_detail_exit(void* context) {
     UlcGuideApp* app = context;
+    app->detail_active = false;
     if(app->field_monitor_active) {
         furi_hal_nfc_field_detect_stop();
         app->field_monitor_active = false;
@@ -538,7 +541,7 @@ static void ulc_scan_tick(void* context) {
     memcpy(model->uid, app->uid, sizeof(model->uid));
     memcpy(model->status, app->status, sizeof(model->status));
     view_commit_model(app->scan_view, true);
-    ulc_detail_tick(app);
+    if(app->detail_active) ulc_detail_tick(app);
 }
 
 static uint8_t ulc_hex_nibble(char c) {
