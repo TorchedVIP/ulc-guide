@@ -7,8 +7,8 @@ UL-C Guide is a read-only NFC inspection and passive RF field-monitoring app for
 The native Flipper submenu keeps each function independently selectable:
 
 - **Read Ultralight Card** — runs the firmware NFC scanner, routes the detected Ultralight protocol to the native Ultralight poller, and reports UID, card family, page totals, and read status.
-- **Page Viewer** — browses pages captured by the reader with Up/Down, showing four raw bytes and printable ASCII. Only pages actually read are browsable.
-- **Card Diagnostics** — displays UID, ATQA, SAK, pages read/total, static lock bytes, and AUTH0/ACCESS configuration when those pages were exposed by the card.
+- **Page Viewer** — browses Ultralight pages captured by the reader with Up/Down, showing four raw bytes and printable ASCII. Only pages actually read are browsable.
+- **Card Diagnostics** — displays UID, ATQA, and SAK for ISO14443-A cards; for Ultralight tags it also displays pages read/total, static lock bytes, and AUTH0/ACCESS configuration when those pages were exposed.
 - **RF Field Monitor** — passively watches for an external 13.56 MHz NFC carrier and counts field-on transitions.
 - **Skimmer Sweep** — runs the same passive field monitor with skimmer-audit labeling. It reports RF field activity; it cannot prove that a skimmer is present or distinguish a legitimate reader/phone from a malicious device.
 - **Self-Test** — runs the app's software UID-length checks. Hardware checks require physical tags and a separate test pass.
