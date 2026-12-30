@@ -1,43 +1,37 @@
 # UL-C Guide
 
-UL-C Guide is a compact Flipper Zero utility for MIFARE Ultralight C
-development and NFC field diagnostics.
+UL-C Guide is a Flipper Zero external app focused on MIFARE Ultralight C
+card identification and read-only inspection.
 
-## Menu
+## Current functionality
 
-The app uses Flipper's native Submenu view, so Up/Down selection, scrolling,
-OK activation, and Back navigation behave like built-in Flipper applications.
-The static reference/topic pages have been removed.
+- **Scan NFC Card:** uses the firmware NFC scanner and protocol pollers to
+  search for supported contactless card protocols. The scan view displays
+  the detected protocol names and continues scanning until Back is pressed.
 
-Current tool:
-- **NFC Field Monitor:** detects an active reader's 13.56 MHz RF field using
-  the Flipper NFC chip's external-field detector and counts field transitions.
+The scanner follows the same protocol-discovery architecture used by the
+built-in Flipper NFC application. It is a first identification step; it does
+not yet perform a full Ultralight C memory read or display the card UID.
 
-## NFC field monitor scope
+## Planned read-only features
 
-The monitor detects an active reader field. It does not detect an unpowered
-passive card by itself, identify the card, or decode NFC commands and responses.
-It is an RF field detector, not a passive packet sniffer.
+- Identify MIFARE Ultralight C specifically using its version response.
+- Display UID, ATQA, SAK, and supported card metadata.
+- Read accessible pages and configuration information without modifying them.
+- Test authentication only with a key supplied by the card owner.
 
-The app does not recover keys, extract credentials, bypass authentication,
-or modify card memory.
+The app will not recover secret keys, extract credentials, bypass authentication,
+or write/lock card memory.
 
 ## Controls
 
-- **Up / Down:** navigate the native scrolling menu.
-- **OK:** launch the selected tool.
-- **Back:** return from a tool or exit from the main menu.
+- **Up / Down:** navigate the native Flipper submenu.
+- **OK:** start scanning for a card.
+- **Back:** stop scanning and return to the menu.
 
 ## Build
 
-The workflow in `.github/workflows/build.yml` builds the external app with
-the Flipper Devices uFBT GitHub Action and uploads the resulting `.fap` as
-the `ulc-guide-fap` Actions artifact.
-
-1. Open the repository's **Actions** tab.
-2. Select **Build Flipper app**.
-3. Open the completed run and download **ulc-guide-fap**.
-4. Extract the artifact ZIP to get the `.fap` file.
-
-The app targets the release uFBT SDK. Verify compatibility with the exact
-Unleashed firmware build installed on your Flipper Zero.
+The GitHub Actions workflow builds the external app with uFBT and uploads
+the resulting `.fap` as the `ulc-guide-fap` artifact. Open the repository's
+Actions tab, select the latest successful **Build Flipper app** run, and
+download the artifact ZIP.
