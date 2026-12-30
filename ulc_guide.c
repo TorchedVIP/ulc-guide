@@ -146,11 +146,12 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
             return NfcCommandStop;
         }
         if(app->auth_test_requested) {
+            mfu_event->data->auth_context.skip_auth = false;
             memcpy(
-                mfu_event->data->auth_context.tdes_key.data,
+                mfu_event->data->key_request_data.key.data,
                 app->known_key,
                 sizeof(app->known_key));
-            mfu_event->data->auth_context.skip_auth = false;
+            mfu_event->data->key_request_data.key_provided = true;
             snprintf(app->status, sizeof(app->status), "Testing known key...");
         } else {
             // Ordinary reads never guess keys or bypass access controls.
@@ -177,8 +178,16 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
     } else if(mfu_event->type == MfUltralightPollerEventTypeReadSuccess) {
         ulc_copy_poller_data(app);
         app->read_complete = true;
-        snprintf(app->status, sizeof(app->status), app->auth_succeeded ?
-                 "Auth OK / read done" : "Read finished");
+        if(app->auth_test_requested && app->card_data) {
+            app->auth_succeeded =
+                memcmp(&app->card_data->page[44], app->known_key, sizeof(app->known_key)) == 0;
+            app->auth_failed = !app->auth_succeeded;
+            snprintf(app->status, sizeof(app->status), app->auth_succeeded ?
+                     "3DES auth OK" : "3DES auth failed");
+        } else {
+            snprintf(app->status, sizeof(app->status), app->auth_succeeded ?
+                     "Auth OK / read done" : "Read finished");
+        }
         app->auth_test_requested = false;
         memset(app->known_key, 0, sizeof(app->known_key));
         view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
