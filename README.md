@@ -1,18 +1,49 @@
 # UL-C Guide
 
-A small Flipper Zero external app that displays basic MIFARE Ultralight C
-reference information. This starter version is a display-only guide; it does
-not scan cards, read memory, authenticate, recover keys, or bypass protections.
+UL-C Guide is an educational, button-driven reference for the MIFARE
+Ultralight C (MF0ICU2) contactless IC. It is designed as an external Flipper
+Zero app and can be built with the official uFBT GitHub Action.
 
-## Build on GitHub (phone-friendly)
+## In-app topics
 
-1. Create a new GitHub repository.
-2. Upload the contents of this folder, keeping the `.github/workflows/build.yml`
-   path intact.
-3. Open the repository's **Actions** tab.
-4. Select **Build Flipper app**, then **Run workflow** (or push a commit).
-5. When the run finishes, open it and download the `ulc-guide-fap` artifact.
-6. Extract the artifact ZIP to obtain the `.fap` file.
+- **Overview:** interface, UID, page count, and user-memory capacity.
+- **Memory map:** manufacturer/lock bytes, OTP, user pages, counter,
+  configuration, and key-page locations.
+- **3DES authentication:** a high-level explanation of mutual authentication.
+- **Access protection:** the roles of AUTH0 and AUTH1.
+- **Locks and counter:** irreversible lock behavior and the one-way counter.
+- **Diagnostics:** basic reader/tag compatibility checks.
 
-The app is built using the official Flipper Devices uFBT GitHub Action.
-SDK compatibility with a particular Unleashed release should be tested before use.
+## Controls
+
+- **Up / Down:** move through the topic list.
+- **OK:** open the selected topic.
+- **Back:** return to the list, or exit from the list.
+
+## Safety and scope
+
+This app is a read-only educational reference. It does not communicate with
+cards, read or write card memory, perform authentication, handle keys, recover
+credentials, or bypass access controls. Never set irreversible lock bits or
+change authentication settings on a card unless you are authorized and have
+verified the intended configuration.
+
+## Build
+
+The workflow in `.github/workflows/build.yml` builds the external app with the
+Flipper Devices uFBT GitHub Action and uploads the resulting `.fap` as the
+`ulc-guide-fap` Actions artifact.
+
+1. Open the repository's **Actions** tab.
+2. Select **Build Flipper app**.
+3. Run the workflow, or push a commit to trigger it.
+4. Open the completed run and download **ulc-guide-fap**.
+5. Extract the artifact ZIP to get the `.fap` file.
+
+The app targets the release uFBT SDK. Verify compatibility with the exact
+Unleashed firmware build installed on your Flipper Zero.
+
+## Reference
+
+Memory organization and authentication configuration are based on NXP's
+[MIFARE Ultralight C (MF0ICU2) documentation](https://docs.nxp.com/bundle/MF0ICU2/page/topics/memory_organization.html).
