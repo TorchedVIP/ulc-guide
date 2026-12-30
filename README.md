@@ -1,6 +1,6 @@
 # UL-C Guide
 
-UL-C Guide is an educational, button-driven reference for the MIFARE
+UL-C Guide is a button-driven reference and RF field monitor for the MIFARE
 Ultralight C (MF0ICU2) contactless IC. It is designed as an external Flipper
 Zero app and can be built with the official uFBT GitHub Action.
 
@@ -9,30 +9,36 @@ Zero app and can be built with the official uFBT GitHub Action.
 - **Overview:** interface, UID, page count, and user-memory capacity.
 - **Memory map:** manufacturer/lock bytes, OTP, user pages, counter,
   configuration, and key-page locations.
-- **3DES authentication:** a high-level explanation of mutual authentication.
+- **3DES authentication:** a high-level explanation of mutual challenge-response.
 - **Access protection:** the roles of AUTH0 and AUTH1.
 - **Locks and counter:** irreversible lock behavior and the one-way counter.
 - **Diagnostics:** basic reader/tag compatibility checks.
+- **NFC Field Monitor:** uses the Flipper NFC transport in ISO14443-A listener
+  mode to count RF field-on and field-off events.
+
+## NFC monitor scope
+
+The field monitor reports when an ISO14443-A reader field is detected or lost.
+It is an RF activity indicator, **not a passive packet sniffer**: it does not
+capture arbitrary reader-to-card traffic, decode complete command/response
+sessions, or record authentication exchanges. The Flipper's NFC transport
+API and hardware mode determine which events are exposed to an app. A full
+two-sided passive sniffer would require additional hardware/API support.
+
+The app does not recover keys, extract credentials, bypass authentication,
+or modify card memory.
 
 ## Controls
 
 - **Up / Down:** move through the topic list.
-- **OK:** open the selected topic.
-- **Back:** return to the list, or exit from the list.
-
-## Safety and scope
-
-This app is a read-only educational reference. It does not communicate with
-cards, read or write card memory, perform authentication, handle keys, recover
-credentials, or bypass access controls. Never set irreversible lock bits or
-change authentication settings on a card unless you are authorized and have
-verified the intended configuration.
+- **OK:** open the selected topic or start the field monitor.
+- **Back:** return to the list, stop the monitor, or exit from the list.
 
 ## Build
 
-The workflow in `.github/workflows/build.yml` builds the external app with the
-Flipper Devices uFBT GitHub Action and uploads the resulting `.fap` as the
-`ulc-guide-fap` Actions artifact.
+The workflow in `.github/workflows/build.yml` builds the external app with
+the Flipper Devices uFBT GitHub Action and uploads the resulting `.fap` as
+the `ulc-guide-fap` Actions artifact.
 
 1. Open the repository's **Actions** tab.
 2. Select **Build Flipper app**.
