@@ -486,10 +486,10 @@ static void ulc_detail_exit(void* context) {
     UlcGuideApp* app = context;
     if(app->field_monitor_active) {
         furi_hal_nfc_field_detect_stop();
-        furi_hal_nfc_low_power_mode_start();
         app->field_monitor_active = false;
     }
     if(app->field_monitor_acquired) {
+        furi_hal_nfc_low_power_mode_start();
         furi_hal_nfc_release();
         app->field_monitor_acquired = false;
     }
