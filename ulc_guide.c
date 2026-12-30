@@ -250,6 +250,9 @@ static void ulc_scan_stop_worker(UlcGuideApp* app) {
 
 static void ulc_scan_start(UlcGuideApp* app) {
     app->detected = false;
+    app->auth_succeeded = false;
+    app->auth_failed = false;
+    app->known_key_sent = false;
     app->read_complete = false;
     app->uid_valid = false;
     app->uid_len = 0;
@@ -498,7 +501,11 @@ static void ulc_scan_enter(void* context) {
 }
 
 static void ulc_scan_exit(void* context) {
-    ulc_scan_stop(context);
+    UlcGuideApp* app = context;
+    ulc_scan_stop(app);
+    app->auth_test_requested = false;
+    app->known_key_sent = false;
+    memset(app->known_key, 0, sizeof(app->known_key));
 }
 
 static uint32_t ulc_scan_previous(void* context) {
@@ -560,7 +567,10 @@ static void ulc_key_input_done(void* context) {
 }
 
 static uint32_t ulc_key_input_previous(void* context) {
-    UNUSED(context);
+    UlcGuideApp* app = context;
+    memset(app->key_text, 0, sizeof(app->key_text));
+    memset(app->known_key, 0, sizeof(app->known_key));
+    app->auth_test_requested = false;
     return UlcViewMenu;
 }
 
