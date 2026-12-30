@@ -56,16 +56,26 @@ typedef struct {
     char status[24];
 } UlcGuideApp;
 
-static void ulc_copy_uid(UlcGuideApp* app, const MfUltralightData* data) {
-    if(!data || !data->iso14443_3a_data) return;
+static void ulc_copy_poller_data(UlcGuideApp* app) {
+    NfcDevice* device = nfc_device_alloc();
+    nfc_device_set_data(
+        device, NfcProtocolMfUltralight, nfc_poller_get_data(app->poller));
+    const MfUltralightData* data =
+        nfc_device_get_data(device, NfcProtocolMfUltralight);
 
-    const Iso14443_3aData* base = data->iso14443_3a_data;
-    if(base->uid_len == 0 || base->uid_len > ULC_MAX_UID_LEN) return;
+    if(data && data->iso14443_3a_data) {
+        const Iso14443_3aData* base = data->iso14443_3a_data;
+        if(base->uid_len > 0 && base->uid_len <= ULC_MAX_UID_LEN) {
+            memcpy(app->uid, base->uid, base->uid_len);
+            app->uid_len = base->uid_len;
+            app->uid_valid = true;
+        }
+        app->is_ultralight_c = (data->type == MfUltralightTypeMfulC);
+        app->pages_read = data->pages_read;
+        app->pages_total = data->pages_total;
+    }
 
-    memcpy(app->uid, base->uid, base->uid_len);
-    app->uid_len = base->uid_len;
-    app->uid_valid = true;
-    app->is_ultralight_c = (data->type == MfUltralightTypeMfulC);
+    nfc_device_free(device);
 }
 
 static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context) {
@@ -79,24 +89,12 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
         // Do not guess keys or attempt to defeat access controls.
         mfu_event->data->auth_context.skip_auth = true;
 
-        const MfUltralightData* data =
-            (const MfUltralightData*)nfc_poller_get_data(app->poller);
-        ulc_copy_uid(app, data);
-        if(data) {
-            app->pages_read = data->pages_read;
-            app->pages_total = data->pages_total;
-        }
+        ulc_copy_poller_data(app);
         app->detected = true;
         snprintf(app->status, sizeof(app->status), "Card selected");
         view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
     } else if(mfu_event->type == MfUltralightPollerEventTypeReadSuccess) {
-        const MfUltralightData* data =
-            (const MfUltralightData*)nfc_poller_get_data(app->poller);
-        ulc_copy_uid(app, data);
-        if(data) {
-            app->pages_read = data->pages_read;
-            app->pages_total = data->pages_total;
-        }
+        ulc_copy_poller_data(app);
         app->read_complete = true;
         snprintf(app->status, sizeof(app->status), "Read finished");
         view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
@@ -112,7 +110,8 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
 
 static void ulc_scanner_callback(NfcScannerEvent event, void* context) {
     UlcGuideApp* app = context;
-    if(event.type != NfcScannerEventTypeDetected || event.data.protocol_num == 0) return;
+    if(!app->scanning || event.type != NfcScannerEventTypeDetected ||
+       event.data.protocol_num == 0) return;
 
     NfcProtocol selected = event.data.protocols[0];
     for(size_t i = 0; i < event.data.protocol_num; i++) {
