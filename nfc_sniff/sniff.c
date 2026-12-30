@@ -148,6 +148,16 @@ static bool sniff_reserve_memory(SniffApp* app) {
         .allocate = sniff_heap_allocate,
         .release = sniff_heap_release};
     const bool planned = sniff_memory_plan(blocks, fixed, &allocator, &app->allocation);
+    FURI_LOG_I(
+        TAG,
+        "Memory plan: ok=%u heap=%lu max_block=%lu final_heap=%lu final_block=%lu ring=%lu attempts=%lu",
+        planned,
+        (unsigned long)app->allocation.initial_heap,
+        (unsigned long)app->allocation.initial_block,
+        (unsigned long)app->allocation.final_heap,
+        (unsigned long)app->allocation.final_block,
+        (unsigned long)app->allocation.ring_samples,
+        (unsigned long)app->allocation.attempts);
     if(!planned || app->allocation.ring_samples < SNIFF_LIVE_RING_MIN) {
         for(size_t i = 0; i < SniffMemoryCount; i++)
             free(blocks[i]); /* all NULL when planning failed */
@@ -192,8 +202,23 @@ static void sniff_release(SniffApp* app) {
 static bool sniff_load(SniffApp* app, SniffProtocol protocol) {
     sniff_release(app);
     app->protocol = protocol;
+    FURI_LOG_I(
+        TAG,
+        "Loading %s decoder; heap=%lu max_block=%lu",
+        sniff_protocols[protocol].name,
+        (unsigned long)memmgr_get_free_heap(),
+        (unsigned long)memmgr_heap_get_max_free_block());
     app->decoder = sniff_decoder_load(sniff_protocols[protocol].plugin);
+    if(!app->decoder) {
+        FURI_LOG_E(TAG, "Decoder plugin load failed: %s", sniff_protocols[protocol].plugin);
+    }
     const bool ok = app->decoder && sniff_reserve_memory(app);
+    FURI_LOG_I(
+        TAG,
+        "Protocol ready=%u heap=%lu max_block=%lu",
+        ok,
+        (unsigned long)memmgr_get_free_heap(),
+        (unsigned long)memmgr_heap_get_max_free_block());
     sniff_ui_buffer(
         app->ui, app->decoder ? app->allocation.ring_samples / 1024U : SNIFF_UI_NO_DECODER);
     return ok;

@@ -7,7 +7,7 @@
 
 #define SNIFF_LONG_FRAME_BYTES 4096U
 /* About 430 page reads or 80 replies of 256 bytes. Offsets are 16 bits: below 64 KiB. */
-#define SNIFF_LOG_BYTES        24576U
+#define SNIFF_LOG_BYTES        12288U
 #define SNIFF_LOG_HEADER       15U
 #define SNIFF_LOG_INDEX        2U
 /* Physical upper bound (zero-payload records). There is no fixed frame table. */
@@ -50,7 +50,7 @@ typedef struct {
     bool limited;
 } SniffLog;
 
-_Static_assert(sizeof(SniffLog) == 24592, "A larger log takes memory from the capture ring");
+_Static_assert(sizeof(SniffLog) == 12304, "Keep the trace log compact to leave memory for the capture ring");
 
 /* Copy a stable snapshot from DMA SRAM with aligned volatile word loads when
  * possible. Caller must check the DMA cursor again before consuming the copy. */

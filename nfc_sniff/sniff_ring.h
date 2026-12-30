@@ -3,16 +3,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SNIFF_RING_SIZE     32768U /* smallest plan; below SNIFF_LIVE_RING_MIN it is only reported */
+#define SNIFF_RING_SIZE     16384U /* compact mode: short captures, lower heap demand */
 #define SNIFF_RING_STEP     2048U /* try every size: a launch short of memory loses little */
-#define SNIFF_RING_MAX      61440U /* 60 KiB; DMA CNDTR cannot represent 65536 */
+#define SNIFF_RING_MAX      32768U /* 32 KiB cap to leave room for other Flipper apps */
 /* Packed live refuses to run with less. Free memory at launch differs between
  * boots, so this is a hard limit rather than a silent, weaker capture. */
-#define SNIFF_LIVE_RING_MIN 40960U
+#define SNIFF_LIVE_RING_MIN 16384U
 #define SNIFF_GUARD_SIZE    16U
-#define SNIFF_HEAP_RESERVE  8192U
-#define SNIFF_BLOCK_RESERVE 4096U
-#define SNIFF_BLOCK_SLACK   512U /* malloc header, plus small allocations by other threads */
+#define SNIFF_HEAP_RESERVE  4096U
+#define SNIFF_BLOCK_RESERVE 2048U
+#define SNIFF_BLOCK_SLACK   256U /* malloc header, plus small allocations by other threads */
 
 _Static_assert(SNIFF_RING_MAX <= UINT16_MAX, "Ring must fit DMA transfer counter");
 
