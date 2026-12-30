@@ -424,6 +424,10 @@ static void ulc_detail_tick(UlcGuideApp* app) {
     model->uid_len = app->uid_len;
     memcpy(model->uid, app->uid, sizeof(model->uid));
 
+    if(model->mode == UlcDetailPages) {
+        memset(model->page, 0, sizeof(model->page));
+        memset(model->page_ascii, 0, sizeof(model->page_ascii));
+    }
     if(model->has_card && app->card_data) {
         const Iso14443_3aData* base = app->card_data->iso14443_3a_data;
         if(base) {
@@ -479,6 +483,11 @@ static bool ulc_detail_input(InputEvent* event, void* context) {
 static void ulc_detail_enter(void* context) {
     UlcGuideApp* app = context;
     app->detail_active = true;
+    if(app->detail_mode == UlcDetailPages) {
+        UlcDetailModel* model = view_get_model(app->detail_view);
+        model->page_index = 0;
+        view_commit_model(app->detail_view, true);
+    }
     if(app->detail_mode == UlcDetailFieldMonitor || app->detail_mode == UlcDetailSkimmerSweep) {
         app->field_events = 0;
         app->field_monitor_acquired =
