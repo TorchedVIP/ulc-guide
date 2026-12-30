@@ -1,9 +1,9 @@
 #include <furi.h>
+#include <furi_hal_nfc.h>
 #include <gui/gui.h>
 #include <gui/view_port.h>
 #include <gui/canvas.h>
 #include <input/input.h>
-#include <nfc/nfc.h>
 
 typedef struct {
     const char* title;
@@ -14,11 +14,12 @@ typedef struct {
     FuriMessageQueue* input_queue;
     ViewPort* view_port;
     Gui* gui;
-    Nfc* nfc;
+    FuriThread* nfc_thread;
     uint8_t selected;
     bool showing_topic;
     bool showing_monitor;
-    bool running;
+    volatile bool running;
+    volatile bool nfc_ready;
     volatile bool field_present;
     volatile uint32_t field_on_count;
     volatile uint32_t field_off_count;
@@ -34,35 +35,59 @@ static const UlcTopic topics[] = {
 };
 
 #define TOPIC_COUNT (sizeof(topics) / sizeof(topics[0]))
+#define MENU_COUNT (TOPIC_COUNT + 1U)
 
-static NfcCommand ulc_monitor_event(NfcEvent event, void* context) {
+static int32_t ulc_nfc_worker(void* context) {
     UlcGuideApp* app = context;
-    if(event.type == NfcEventTypeFieldOn) {
-        app->field_present = true;
-        app->field_on_count++;
-    } else if(event.type == NfcEventTypeFieldOff) {
-        app->field_present = false;
-        app->field_off_count++;
+
+    if(furi_hal_nfc_acquire() != FuriHalNfcErrorNone) {
+        app->nfc_ready = false;
+        return -1;
     }
-    return NfcCommandContinue;
+
+    furi_hal_nfc_low_power_mode_stop();
+    furi_hal_nfc_field_detect_start();
+    app->nfc_ready = true;
+
+    bool previous = false;
+    while(app->running) {
+        bool present = furi_hal_nfc_field_is_present();
+        if(present != previous) {
+            previous = present;
+            app->field_present = present;
+            if(present) {
+                app->field_on_count++;
+            } else {
+                app->field_off_count++;
+            }
+        }
+        furi_delay_ms(50);
+    }
+
+    furi_hal_nfc_field_detect_stop();
+    furi_hal_nfc_low_power_mode_start();
+    furi_hal_nfc_release();
+    return 0;
 }
 
 static void ulc_monitor_start(UlcGuideApp* app) {
     app->field_present = false;
     app->field_on_count = 0;
     app->field_off_count = 0;
-    app->nfc = nfc_alloc();
-    furi_check(app->nfc);
-    nfc_config(app->nfc, NfcModeListener, NfcTechIso14443a);
-    nfc_start(app->nfc, ulc_monitor_event, app);
+    app->nfc_ready = false;
+    app->running = true;
     app->showing_monitor = true;
+
+    app->nfc_thread = furi_thread_alloc_ex("UlcNfcMonitor", 2048, ulc_nfc_worker, app);
+    furi_thread_start(app->nfc_thread);
 }
 
 static void ulc_monitor_stop(UlcGuideApp* app) {
-    if(app->nfc) {
-        nfc_stop(app->nfc);
-        nfc_free(app->nfc);
-        app->nfc = NULL;
+    if(app->nfc_thread) {
+        app->running = false;
+        furi_thread_join(app->nfc_thread);
+        furi_thread_free(app->nfc_thread);
+        app->nfc_thread = NULL;
     }
     app->showing_monitor = false;
 }
@@ -77,14 +102,17 @@ static void ulc_guide_draw(Canvas* canvas, void* context) {
         canvas_draw_str(canvas, 2, 10, "NFC Field Monitor");
         canvas_draw_line(canvas, 0, 13, 127, 13);
         canvas_set_font(canvas, FontSecondary);
-        canvas_draw_str(canvas, 2, 27, app->field_present ? "RF field: DETECTED" : "RF field: not detected");
-        canvas_draw_str(canvas, 2, 39, "ISO14443-A listener mode");
-        char line[24];
-        snprintf(line, sizeof(line), "Field ON: %lu", (unsigned long)app->field_on_count);
-        canvas_draw_str(canvas, 2, 49, line);
-        snprintf(line, sizeof(line), "Field OFF: %lu", (unsigned long)app->field_off_count);
-        canvas_draw_str(canvas, 2, 59, line);
-        canvas_draw_str(canvas, 2, 64, "BACK: stop");
+        if(!app->nfc_ready) {
+            canvas_draw_str(canvas, 2, 29, "Starting NFC hardware...");
+        } else {
+            canvas_draw_str(canvas, 2, 25, app->field_present ? "Reader field: DETECTED" : "Reader field: absent");
+            char line[24];
+            snprintf(line, sizeof(line), "Field ON: %lu", (unsigned long)app->field_on_count);
+            canvas_draw_str(canvas, 2, 39, line);
+            snprintf(line, sizeof(line), "Field OFF: %lu", (unsigned long)app->field_off_count);
+            canvas_draw_str(canvas, 2, 49, line);
+            canvas_draw_str(canvas, 2, 61, "Back to stop");
+        }
     } else if(app->showing_topic) {
         const UlcTopic* topic = &topics[app->selected];
         canvas_draw_str(canvas, 2, 10, topic->title);
@@ -93,17 +121,19 @@ static void ulc_guide_draw(Canvas* canvas, void* context) {
         for(uint8_t i = 0; i < 5; i++) {
             canvas_draw_str(canvas, 2, (uint8_t)(25 + (i * 8)), topic->lines[i]);
         }
-        canvas_draw_str(canvas, 2, 63, "BACK: menu");
     } else {
         canvas_draw_str(canvas, 2, 10, "UL-C Guide");
         canvas_draw_line(canvas, 0, 13, 127, 13);
         canvas_set_font(canvas, FontSecondary);
+
         uint8_t first = 0;
-        if(app->selected > 3) first = app->selected - 3;
-        for(uint8_t row = 0; row < 4; row++) {
+        if(app->selected > 4) first = app->selected - 4;
+
+        for(uint8_t row = 0; row < 5; row++) {
             uint8_t index = first + row;
-            if(index >= TOPIC_COUNT + 1U) break;
-            uint8_t y = (uint8_t)(25 + (row * 10));
+            if(index >= MENU_COUNT) break;
+
+            uint8_t y = (uint8_t)(22 + (row * 9));
             if(index == app->selected) {
                 canvas_draw_box(canvas, 0, (uint8_t)(y - 8), 127, 10);
                 canvas_set_color(canvas, ColorWhite);
@@ -111,13 +141,13 @@ static void ulc_guide_draw(Canvas* canvas, void* context) {
             canvas_draw_str(canvas, 4, y, index == TOPIC_COUNT ? "NFC Field Monitor" : topics[index].title);
             canvas_set_color(canvas, ColorBlack);
         }
-        canvas_draw_str(canvas, 2, 63, "OK: open  BACK: exit");
     }
 }
 
 static void ulc_guide_input(InputEvent* event, void* context) {
     UlcGuideApp* app = context;
     if(event->type != InputTypeShort) return;
+
     if(event->key == InputKeyUp || event->key == InputKeyDown ||
        event->key == InputKeyOk || event->key == InputKeyBack) {
         furi_message_queue_put(app->input_queue, event, 0);
@@ -128,14 +158,16 @@ int32_t ulc_guide_app(void* p) {
     UNUSED(p);
     UlcGuideApp* app = malloc(sizeof(UlcGuideApp));
     furi_check(app);
+
     app->input_queue = furi_message_queue_alloc(8, sizeof(InputEvent));
     app->view_port = view_port_alloc();
     app->gui = furi_record_open(RECORD_GUI);
-    app->nfc = NULL;
+    app->nfc_thread = NULL;
     app->selected = 0;
     app->showing_topic = false;
     app->showing_monitor = false;
-    app->running = true;
+    app->running = false;
+    app->nfc_ready = false;
     app->field_present = false;
     app->field_on_count = 0;
     app->field_off_count = 0;
@@ -145,7 +177,7 @@ int32_t ulc_guide_app(void* p) {
     gui_add_view_port(app->gui, app->view_port, GuiLayerFullscreen);
 
     InputEvent event;
-    while(app->running) {
+    while(true) {
         FuriStatus status = furi_message_queue_get(
             app->input_queue, &event, app->showing_monitor ? 100 : FuriWaitForever);
         if(status != FuriStatusOk) {
@@ -158,7 +190,7 @@ int32_t ulc_guide_app(void* p) {
         } else if(event.key == InputKeyUp) {
             if(!app->showing_topic && app->selected > 0) app->selected--;
         } else if(event.key == InputKeyDown) {
-            if(!app->showing_topic && app->selected < (uint8_t)TOPIC_COUNT) app->selected++;
+            if(!app->showing_topic && app->selected < (uint8_t)(MENU_COUNT - 1U)) app->selected++;
         } else if(event.key == InputKeyOk) {
             if(!app->showing_topic && app->selected == (uint8_t)TOPIC_COUNT) {
                 ulc_monitor_start(app);
@@ -166,8 +198,11 @@ int32_t ulc_guide_app(void* p) {
                 app->showing_topic = true;
             }
         } else if(event.key == InputKeyBack) {
-            if(app->showing_topic) app->showing_topic = false;
-            else app->running = false;
+            if(app->showing_topic) {
+                app->showing_topic = false;
+            } else {
+                break;
+            }
         }
         view_port_update(app->view_port);
     }
