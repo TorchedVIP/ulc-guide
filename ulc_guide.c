@@ -576,6 +576,7 @@ static UlcGuideApp* ulc_guide_alloc(void) {
     submenu_add_item(app->submenu, "Skimmer Sweep", 4, ulc_menu_callback, app);
     submenu_add_item(app->submenu, "Self-Test", 5, ulc_menu_callback, app);
     submenu_add_item(app->submenu, "3DES Known-Key Test", 6, ulc_menu_callback, app);
+    view_set_previous_callback(text_input_get_view(app->key_input), ulc_key_input_previous);
     text_input_set_minimum_length(app->key_input, 32);
     text_input_set_validator(app->key_input, ulc_key_input_validator, app);
     app->card_data = mf_ultralight_alloc();
@@ -620,6 +621,7 @@ static void ulc_guide_free(UlcGuideApp* app) {
     view_free(app->scan_view);
     view_free(app->detail_view);
     mf_ultralight_free(app->card_data);
+    memset(app->known_key, 0, sizeof(app->known_key));
     furi_record_close(RECORD_GUI);
     free(app);
 }
