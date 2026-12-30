@@ -1,37 +1,44 @@
 # UL-C Guide
 
-UL-C Guide is a Flipper Zero external app focused on MIFARE Ultralight C
-card identification and read-only inspection.
+UL-C Guide is a read-only NFC inspection and passive RF field-monitoring app for Flipper Zero (Unleashed-compatible external FAP).
 
-## Current functionality
+## Modules
 
-- **Scan NFC Card:** uses the firmware NFC scanner and protocol pollers to
-  search for supported contactless card protocols. The scan view displays
-  the detected protocol names and continues scanning until Back is pressed.
+The native Flipper submenu keeps each function independently selectable:
 
-The scanner follows the same protocol-discovery architecture used by the
-built-in Flipper NFC application. It is a first identification step; it does
-not yet perform a full Ultralight C memory read or display the card UID.
+- **Read Ultralight Card** — runs the firmware NFC scanner, routes the detected Ultralight protocol to the native Ultralight poller, and reports UID, card family, page totals, and read status.
+- **Page Viewer** — browses pages captured by the reader with Up/Down, showing four raw bytes and printable ASCII. Only pages actually read are browsable.
+- **Card Diagnostics** — displays UID, ATQA, SAK, pages read/total, static lock bytes, and AUTH0/ACCESS configuration when those pages were exposed by the card.
+- **RF Field Monitor** — passively watches for an external 13.56 MHz NFC carrier and counts field-on transitions.
+- **Skimmer Sweep** — runs the same passive field monitor with skimmer-audit labeling. It reports RF field activity; it cannot prove that a skimmer is present or distinguish a legitimate reader/phone from a malicious device.
+- **Self-Test** — runs the app's software UID-length checks. Hardware checks require physical tags and a separate test pass.
+- **3DES Known-Key Test** — accepts one 16-byte (32 hex character) key from the operator and tests it against an Ultralight C card only. It does not guess, enumerate, recover, or store keys persistently.
 
-## Planned read-only features
+## Safety and limits
 
-- Identify MIFARE Ultralight C specifically using its version response.
-- Display UID, ATQA, SAK, and supported card metadata.
-- Read accessible pages and configuration information without modifying them.
-- Test authentication only with a key supplied by the card owner.
+- Card memory is read-only. The app does not write, format, or lock tags.
+- Ordinary reads skip authentication and read only data the tag exposes without a key.
+- The 3DES test uses only the key explicitly entered for that run. The key is cleared from app memory after the authentication result or app exit.
+- The RF monitor does not transmit NFC commands. A field indication is only evidence of a nearby 13.56 MHz carrier; it is not a skimmer verdict.
+- The Flipper's built-in NFC antenna can detect nearby NFC fields, but it cannot inspect the inside of an ATM/POS slot or guarantee detection of passive, shielded, non-NFC, or intermittently powered skimmers.
+- No payment-card data collection, credential extraction, cloning, or access-control bypass is implemented.
 
-The app will not recover secret keys, extract credentials, bypass authentication,
-or write/lock card memory.
+## Hardware test checklist
 
-## Controls
+Use cards and readers you own or are authorized to test.
 
-- **Up / Down:** navigate the native Flipper submenu.
-- **OK:** start scanning for a card.
-- **Back:** stop scanning and return to the menu.
+1. **Build/install:** install the latest successful `ulc-guide-fap` artifact from GitHub Actions.
+2. **Software self-test:** open Self-Test and confirm the UID-length checks pass.
+3. **Read path:** test a known Ultralight/NTAG tag and an Ultralight C tag. Confirm the status changes from searching to selected/read, UID appears, and the page count is plausible.
+4. **Page viewer:** browse up and down; compare visible page bytes with the built-in NFC app's readout for the same tag.
+5. **Diagnostics:** compare UID, ATQA, SAK, lock bytes, and any visible configuration bytes with the built-in NFC app or tag datasheet.
+6. **Protected memory:** use a tag with protected pages and confirm the app reports only readable pages; it must not try dictionary keys.
+7. **Known-key auth:** on an Ultralight C test tag, enter its known 16-byte key and confirm a correct key succeeds. Repeat with an intentionally incorrect key and confirm it fails. Do not use keys you are not authorized to test.
+8. **RF monitor:** start the monitor with no nearby reader, then bring a known NFC reader/phone near the Flipper and move it away. Confirm the field state and event count change. Repeat in a different RF environment to observe false positives/background fields.
+9. **Skimmer sweep:** perform the same field test around a known benign NFC reader. Treat any field activity as a prompt for physical inspection, not proof of a skimmer.
+
+Record the Flipper model, Unleashed version, tag type, and observed result for each hardware test. CI compilation alone does not certify RF behavior on the device.
 
 ## Build
 
-The GitHub Actions workflow builds the external app with uFBT and uploads
-the resulting `.fap` as the `ulc-guide-fap` artifact. Open the repository's
-Actions tab, select the latest successful **Build Flipper app** run, and
-download the artifact ZIP.
+GitHub Actions builds the FAP with uFBT against the release SDK. Open the repository's **Actions** tab, select the latest successful **Build Flipper app** run, and download the `ulc-guide-fap` artifact ZIP.
