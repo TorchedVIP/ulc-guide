@@ -249,7 +249,7 @@ static bool ulc_uid_length_valid(uint8_t length) {
 
 static void ulc_detail_draw(Canvas* canvas, void* context) {
     UNUSED(context);
-    UlcGuideApp* app = furi_check(app = context);
+    UlcGuideApp* app = context;
     const UlcDetailModel* model = view_get_model(app->detail_view);
     canvas_clear(canvas);
     canvas_set_color(canvas, ColorBlack);
@@ -277,7 +277,7 @@ static void ulc_detail_draw(Canvas* canvas, void* context) {
         if(!model->has_card) {
             canvas_draw_str(canvas, 2, 31, "Read a card first");
         } else {
-            char line[32];
+            char line[32] = {0};
             canvas_draw_str(canvas, 2, 25, "UID:");
             size_t pos = 0;
             for(uint8_t i = 0; i < model->uid_len && pos + 3 < sizeof(line); i++) {
@@ -325,6 +325,8 @@ static void ulc_detail_tick(UlcGuideApp* app) {
     model->field_active = app->field_monitor_active;
     model->field_error = app->field_monitor_error;
     model->field_present = app->field_monitor_active && furi_hal_nfc_field_is_present();
+    if(model->field_present && !app->field_last_present) app->field_events++;
+    app->field_last_present = model->field_present;
     model->field_events = app->field_events;
     model->pages_read = app->pages_read;
     model->pages_total = app->pages_total;
@@ -345,8 +347,8 @@ static void ulc_detail_tick(UlcGuideApp* app) {
             model->lock1 = app->card_data->page[2].data[3];
         }
         model->config_available = false;
-        if(mf_ultralight_get_config_page(app->card_data, (MfUltralightConfigPages**)&base)) {
-            const MfUltralightConfigPages* config = (const MfUltralightConfigPages*)base;
+        MfUltralightConfigPages* config = NULL;
+        if(mf_ultralight_get_config_page(app->card_data, &config)) {
             model->auth0 = config->auth0;
             model->access = config->access.value;
             model->config_available = true;
@@ -423,7 +425,7 @@ static void ulc_scan_tick(void* context) {
     memcpy(model->uid, app->uid, sizeof(model->uid));
     memcpy(model->status, app->status, sizeof(model->status));
     view_commit_model(app->scan_view, true);
-    if(view_dispatcher_get_current_view(app->dispatcher) == UlcViewDetail) ulc_detail_tick(app);
+    ulc_detail_tick(app);
 }
 
 static void ulc_menu_callback(void* context, uint32_t index) {
