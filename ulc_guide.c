@@ -22,61 +22,61 @@ static const UlcTopic topics[] = {
     {
         "Overview",
         {
-            "13.56 MHz ISO14443-A tag.",
-            "7-byte UID; 48 x 4-byte pages.",
-            "192 bytes total EEPROM.",
-            "36 pages (144 bytes) for",
-            "general-purpose user data."
+            "13.56 MHz, ISO14443-A",
+            "7-byte UID; 48 pages",
+            "4 bytes/page (192 B)",
+            "Pages 04-27: user data",
+            "144 bytes of user space"
         }
     },
     {
         "Memory map",
         {
-            "00-02: UID, internal, locks.",
-            "03: one-time-programmable.",
-            "04-27: 144-byte user area.",
-            "28: lock bytes; 29: counter.",
-            "2A-2B: auth config; 2C-2F: key."
+            "00-02: UID and locks",
+            "03: OTP bytes",
+            "04-27: user memory",
+            "28: lock; 29: counter",
+            "2A-2B config; 2C-2F key"
         }
     },
     {
         "3DES authentication",
         {
-            "Mutual challenge-response using",
-            "a 16-byte 2-key 3DES secret.",
-            "The tag and reader prove",
-            "possession without sending the",
-            "secret in cleartext."
+            "Mutual challenge-response",
+            "with 2-key 3DES (16-byte",
+            "secret). Both sides prove",
+            "key possession; secret is",
+            "not sent as plaintext."
         }
     },
     {
         "Access protection",
         {
-            "AUTH0 selects the first page",
-            "that requires authentication.",
-            "AUTH1 selects write-only or",
-            "read-and-write protection.",
-            "Exact behavior is chip-configured."
+            "AUTH0: first protected page",
+            "AUTH1: write-only or",
+            "read/write restriction.",
+            "Settings control which",
+            "pages need authentication."
         }
     },
     {
         "Locks and counter",
         {
-            "Lock bits can make areas read-only.",
-            "Some lock settings are permanent.",
-            "Page 41 holds a 16-bit counter.",
-            "It is one-way and cannot be",
-            "decremented once incremented."
+            "Lock bits can make pages",
+            "permanently read-only.",
+            "Page 41: 16-bit counter.",
+            "One-way: increments only;",
+            "cannot be decremented."
         }
     },
     {
         "Diagnostics",
         {
-            "Confirm the tag is Ultralight C;",
-            "similar tags have different maps.",
-            "Check reader compatibility and",
-            "physical placement before drawing",
-            "conclusions from failed reads."
+            "Confirm tag type; similar",
+            "tags have different maps.",
+            "Check reader support and",
+            "tag placement before",
+            "interpreting read failures."
         }
     },
 };
