@@ -4,7 +4,6 @@
 #include <gui/view_dispatcher.h>
 #include <gui/modules/submenu.h>
 #include <gui/modules/text_input.h>
-#include <assets_icons.h>
 #include <nfc/nfc.h>
 #include <nfc/nfc_scanner.h>
 #include <nfc/nfc_poller.h>
@@ -358,6 +357,17 @@ static void ulc_scan_stop(UlcGuideApp* app) {
     }
 }
 
+static void ulc_draw_back_icon(Canvas* canvas, int32_t x, int32_t y) {
+    canvas_draw_line(canvas, x + 8, y + 3, x + 1, y + 3);
+    canvas_draw_line(canvas, x + 1, y + 3, x + 4, y);
+    canvas_draw_line(canvas, x + 1, y + 3, x + 4, y + 6);
+}
+
+static void ulc_draw_select_icon(Canvas* canvas, int32_t x, int32_t y) {
+    canvas_draw_line(canvas, x, y + 3, x + 3, y + 6);
+    canvas_draw_line(canvas, x + 3, y + 6, x + 8, y);
+}
+
 static void ulc_scan_draw(Canvas* canvas, void* context) {
     const UlcScanModel* model = context;
     canvas_clear(canvas);
@@ -396,11 +406,11 @@ static void ulc_scan_draw(Canvas* canvas, void* context) {
     } else if(model->read_failed) {
         canvas_draw_str(canvas, 2, 40, "Read incomplete");
         canvas_draw_str(canvas, 2, 51, "Keep card still");
-        canvas_draw_icon(canvas, 2, 56, &I_ButtonLeft_4x7);
-        canvas_draw_icon(canvas, 116, 56, &I_ButtonCenter_7x7);
+        ulc_draw_back_icon(canvas, 3, 56);
+        ulc_draw_select_icon(canvas, 116, 56);
     } else if(!model->detected) {
         canvas_draw_str(canvas, 2, 42, "Hold card near back");
-        canvas_draw_icon(canvas, 2, 56, &I_ButtonLeft_4x7);
+        ulc_draw_back_icon(canvas, 3, 56);
     } else {
         canvas_draw_str(canvas, 2, 43, "Card selected");
         canvas_draw_str(canvas, 2, 57, "Reading pages...");
