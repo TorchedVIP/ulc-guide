@@ -4,6 +4,7 @@
 #include <gui/view_dispatcher.h>
 #include <gui/modules/submenu.h>
 #include <gui/modules/text_input.h>
+#include <assets_icons.h>
 #include <nfc/nfc.h>
 #include <nfc/nfc_scanner.h>
 #include <nfc/nfc_poller.h>
@@ -63,6 +64,7 @@ typedef struct {
     bool scanning;
     bool detected;
     bool read_complete;
+    bool read_failed;
     bool uid_valid;
     bool is_ultralight_c;
     bool is_ultralight;
@@ -106,6 +108,7 @@ typedef struct {
     bool protocol_event_pending;
     bool detected;
     bool read_complete;
+    bool read_failed;
     bool uid_valid;
     bool is_ultralight_c;
     uint8_t uid_len;
@@ -226,6 +229,8 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
         view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
         return NfcCommandStop;
     } else if(mfu_event->type == MfUltralightPollerEventTypeReadFailed) {
+        app->read_failed = true;
+        app->read_complete = false;
         snprintf(app->status, sizeof(app->status), app->auth_succeeded ?
                  "Auth OK; read partial" : "Read incomplete");
         app->auth_test_requested = false;
@@ -319,6 +324,7 @@ static void ulc_scan_start(UlcGuideApp* app) {
     app->auth_failed = false;
     app->known_key_sent = false;
     app->read_complete = false;
+    app->read_failed = false;
     app->uid_valid = false;
     app->uid_len = 0;
     app->pages_read = 0;
@@ -386,12 +392,17 @@ static void ulc_scan_draw(Canvas* canvas, void* context) {
         } else {
             canvas_draw_str(canvas, 2, 62, "UID captured");
         }
+    } else if(model->read_failed) {
+        canvas_draw_str(canvas, 2, 40, "Read incomplete");
+        canvas_draw_str(canvas, 2, 51, "Keep card still");
+        canvas_draw_icon(canvas, 2, 56, &I_ButtonLeft_4x7);
+        canvas_draw_icon(canvas, 116, 56, &I_ButtonCenter_7x7);
     } else if(!model->detected) {
         canvas_draw_str(canvas, 2, 42, "Hold card near back");
-        canvas_draw_str(canvas, 2, 57, "BACK: cancel");
+        canvas_draw_icon(canvas, 2, 56, &I_ButtonLeft_4x7);
     } else {
         canvas_draw_str(canvas, 2, 43, "Card selected");
-        canvas_draw_str(canvas, 2, 57, "Reading public pages");
+        canvas_draw_str(canvas, 2, 57, "Reading pages...");
     }
 }
 
@@ -621,12 +632,24 @@ static uint32_t ulc_scan_previous(void* context) {
     return UlcViewMenu;
 }
 
+static bool ulc_scan_input(InputEvent* event, void* context) {
+    UlcGuideApp* app = context;
+    if(event->type != InputTypeShort) return false;
+    if(event->key == InputKeyOk && app->read_failed) {
+        ulc_scan_stop(app);
+        ulc_scan_start(app);
+        return true;
+    }
+    return false;
+}
+
 static void ulc_scan_tick(void* context) {
     UlcGuideApp* app = context;
     UlcScanModel* model = view_get_model(app->scan_view);
     model->scanning = app->scanning;
     model->detected = app->detected;
     model->read_complete = app->read_complete;
+    model->read_failed = app->read_failed;
     model->uid_valid = app->uid_valid;
     model->is_ultralight_c = app->is_ultralight_c;
     model->is_ultralight = app->is_ultralight;
@@ -688,7 +711,7 @@ static void ulc_menu_callback(void* context, uint32_t index) {
     if(index == 0) {
         app->auth_test_requested = false;
         view_dispatcher_switch_to_view(app->dispatcher, UlcViewScan);
-    } else if(index == 6) {
+    } else if(index == 4) {
         memset(app->key_text, 0, sizeof(app->key_text));
         text_input_set_header_text(app->key_input, "UL-C 3DES key (32 hex)");
         text_input_set_result_callback(
@@ -750,10 +773,8 @@ static UlcGuideApp* ulc_guide_alloc(void) {
     submenu_add_item(app->submenu, "Read NFC Card", 0, ulc_menu_callback, app);
     submenu_add_item(app->submenu, "Page Viewer", 1, ulc_menu_callback, app);
     submenu_add_item(app->submenu, "Card Diagnostics", 2, ulc_menu_callback, app);
-    submenu_add_item(app->submenu, "RF Field Monitor", 3, ulc_menu_callback, app);
-    submenu_add_item(app->submenu, "Skimmer Sweep", 4, ulc_menu_callback, app);
-    submenu_add_item(app->submenu, "Self-Test", 5, ulc_menu_callback, app);
-    submenu_add_item(app->submenu, "3DES Known-Key Test", 6, ulc_menu_callback, app);
+    submenu_add_item(app->submenu, "Self-Test", 3, ulc_menu_callback, app);
+    submenu_add_item(app->submenu, "3DES Known-Key Test", 4, ulc_menu_callback, app);
     view_set_previous_callback(text_input_get_view(app->key_input), ulc_key_input_previous);
     text_input_set_minimum_length(app->key_input, 32);
     text_input_set_validator(app->key_input, ulc_key_input_validator, app);
@@ -762,6 +783,7 @@ static UlcGuideApp* ulc_guide_alloc(void) {
     view_allocate_model(app->scan_view, ViewModelTypeLockFree, sizeof(UlcScanModel));
     view_set_context(app->scan_view, app);
     view_set_draw_callback(app->scan_view, ulc_scan_draw);
+    view_set_input_callback(app->scan_view, ulc_scan_input);
     view_set_enter_callback(app->scan_view, ulc_scan_enter);
     view_set_exit_callback(app->scan_view, ulc_scan_exit);
     view_set_previous_callback(app->scan_view, ulc_scan_previous);
