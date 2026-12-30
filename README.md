@@ -50,6 +50,6 @@ Record the Flipper model, Unleashed version, tag type, and observed result for e
 
 ## Build
 
-The NFC Sniff plugin entrypoint and protocol decoders are built as separate embedded FAL plugins with paths relative to their source directories.
+The NFC Sniff plugin entrypoint and protocol decoders are built as separate embedded FAL plugins with paths relative to their source directories. Its small UI icon assets are included under `nfc_sniff/images`.
 
 GitHub Actions builds the FAP with uFBT against the release SDK. Open the repository's **Actions** tab, select the latest successful **Build Flipper app** run, and download the `ulc-guide-fap` artifact ZIP. The ZIP is expected to contain both `ulc_guide.fap` and `nfc_sniff.fap`; the NFC Sniff protocol plugin headers use explicit relative paths so each embedded plugin compiles independently.
