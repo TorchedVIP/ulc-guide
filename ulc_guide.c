@@ -289,6 +289,8 @@ static void ulc_scan_draw(Canvas* canvas, void* context) {
     }
 }
 
+static uint8_t ulc_hex_nibble(char c);
+
 static bool ulc_uid_length_valid(uint8_t length) {
     return length == 4 || length == 7 || length == 10;
 }
