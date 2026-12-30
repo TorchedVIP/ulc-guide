@@ -6,7 +6,10 @@
 #include <input/input.h>
 #include <nfc/nfc.h>
 #include <nfc/nfc_scanner.h>
+#include <nfc/nfc_poller.h>
 #include <nfc/nfc_device.h>
+#include <stdio.h>
+#include <string.h>
 
 typedef enum {
     UlcViewMenu,
@@ -14,11 +17,15 @@ typedef enum {
 } UlcViewId;
 
 #define ULC_MAX_PROTOCOLS 8
+#define ULC_MAX_UID_LEN 10
 
 typedef struct {
     bool scanning;
     uint8_t protocol_count;
     NfcProtocol protocols[ULC_MAX_PROTOCOLS];
+    bool uid_valid;
+    uint8_t uid_len;
+    uint8_t uid[ULC_MAX_UID_LEN];
 } UlcScanModel;
 
 typedef struct {
@@ -31,6 +38,9 @@ typedef struct {
     volatile bool scanning;
     volatile uint8_t protocol_count;
     volatile NfcProtocol protocols[ULC_MAX_PROTOCOLS];
+    volatile bool uid_valid;
+    volatile uint8_t uid_len;
+    volatile uint8_t uid[ULC_MAX_UID_LEN];
 } UlcGuideApp;
 
 static void ulc_scanner_callback(NfcScannerEvent event, void* context) {
@@ -39,14 +49,45 @@ static void ulc_scanner_callback(NfcScannerEvent event, void* context) {
 
     uint8_t count = event.data.protocol_num > ULC_MAX_PROTOCOLS ?
                         ULC_MAX_PROTOCOLS : (uint8_t)event.data.protocol_num;
+
+    app->uid_valid = false;
+    app->uid_len = 0;
+
     for(uint8_t i = 0; i < count; i++) {
         app->protocols[i] = event.data.protocols[i];
+
+        // The scanner reports protocol identifiers only. Run the matching
+        // poller and copy its discovered device data to obtain the card UID.
+        NfcPoller* poller = nfc_poller_alloc(app->nfc, event.data.protocols[i]);
+        if(nfc_poller_detect(poller)) {
+            NfcDevice* device = nfc_device_alloc();
+            nfc_device_set_data(
+                device, event.data.protocols[i], nfc_poller_get_data(poller));
+
+            size_t uid_len = 0;
+            const uint8_t* uid = nfc_device_get_uid(device, &uid_len);
+            if(uid && uid_len > 0 && uid_len <= ULC_MAX_UID_LEN) {
+                for(size_t j = 0; j < uid_len; j++) {
+                    app->uid[j] = uid[j];
+                }
+                app->uid_len = (uint8_t)uid_len;
+                app->uid_valid = true;
+            }
+
+            nfc_device_free(device);
+        }
+        nfc_poller_free(poller);
+
+        if(app->uid_valid) break;
     }
+
     app->protocol_count = count;
 }
 
 static void ulc_scan_start(UlcGuideApp* app) {
     app->protocol_count = 0;
+    app->uid_valid = false;
+    app->uid_len = 0;
     app->scanning = true;
     app->nfc = nfc_alloc();
     app->scanner = nfc_scanner_alloc(app->nfc);
@@ -81,9 +122,25 @@ static void ulc_scan_draw(Canvas* canvas, void* context) {
         canvas_draw_str(canvas, 2, 56, "BACK: stop");
     } else {
         canvas_draw_str(canvas, 2, 25, "Detected protocol:");
-        for(uint8_t i = 0; i < model->protocol_count && i < 4; i++) {
-            const char* name = nfc_device_get_protocol_name(model->protocols[i]);
-            canvas_draw_str(canvas, 2, (uint8_t)(37 + i * 8), name);
+        const char* name = nfc_device_get_protocol_name(model->protocols[0]);
+        canvas_draw_str(canvas, 2, 36, name);
+
+        if(model->uid_valid) {
+            char uid_text[ULC_MAX_UID_LEN * 3 + 1] = {0};
+            size_t offset = 0;
+            for(uint8_t i = 0; i < model->uid_len; i++) {
+                int written = snprintf(
+                    uid_text + offset,
+                    sizeof(uid_text) - offset,
+                    i == 0 ? "%02X" : " %02X",
+                    model->uid[i]);
+                if(written <= 0) break;
+                offset += (size_t)written;
+            }
+            canvas_draw_str(canvas, 2, 49, "UID:");
+            canvas_draw_str(canvas, 27, 49, uid_text);
+        } else {
+            canvas_draw_str(canvas, 2, 49, "Card seen; UID unavailable");
         }
         canvas_draw_str(canvas, 2, 63, "BACK: scan again");
     }
@@ -107,8 +164,13 @@ static void ulc_scan_tick(void* context) {
     UlcScanModel* model = view_get_model(app->scan_view);
     model->scanning = app->scanning;
     model->protocol_count = app->protocol_count;
+    model->uid_valid = app->uid_valid;
+    model->uid_len = app->uid_len;
     for(uint8_t i = 0; i < model->protocol_count; i++) {
         model->protocols[i] = app->protocols[i];
+    }
+    for(uint8_t i = 0; i < model->uid_len; i++) {
+        model->uid[i] = app->uid[i];
     }
     view_commit_model(app->scan_view, true);
 }
@@ -136,6 +198,8 @@ static UlcGuideApp* ulc_guide_alloc(void) {
     app->scanner = NULL;
     app->scanning = false;
     app->protocol_count = 0;
+    app->uid_valid = false;
+    app->uid_len = 0;
 
     submenu_set_header(app->submenu, "UL-C Guide");
     submenu_add_item(app->submenu, "Scan NFC Card", 0, ulc_menu_callback, app);
