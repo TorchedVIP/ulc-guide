@@ -33,6 +33,7 @@ typedef enum {
     UlcDetailFieldMonitor,
     UlcDetailSkimmerSweep,
     UlcDetailSelfTest,
+    UlcDetailListenerTest,
 } UlcDetailMode;
 
 typedef struct {
@@ -57,6 +58,12 @@ typedef struct {
     uint8_t auth0;
     uint8_t access;
     bool config_available;
+    uint32_t listener_events;
+    uint16_t listener_bits;
+    uint8_t listener_len;
+    uint8_t listener_data[32];
+    bool listener_active;
+    bool listener_error;
 } UlcDetailModel;
 
 typedef struct {
@@ -99,6 +106,13 @@ typedef struct {
     bool field_monitor_error;
     bool field_last_present;
     uint32_t field_events;
+    bool listener_acquired;
+    bool listener_active;
+    bool listener_error;
+    uint32_t listener_events;
+    uint16_t listener_bits;
+    uint8_t listener_len;
+    uint8_t listener_data[32];
     Nfc* nfc;
     NfcScanner* scanner;
     NfcPoller* poller;
@@ -482,6 +496,25 @@ static void ulc_detail_draw(Canvas* canvas, void* context) {
         canvas_draw_str(canvas, 2, 52, model->mode == UlcDetailSkimmerSweep ?
                         "Sweep around slot slowly" : "Passive RF monitor");
         canvas_draw_str(canvas, 2, 63, "Field != proof of skimmer");
+    } else if(model->mode == UlcDetailListenerTest) {
+        canvas_draw_str(canvas, 2, 24, model->listener_error ? "Listener init failed" :
+                        (model->listener_active ? "Listener active" : "Starting listener..."));
+        char line[32];
+        snprintf(line, sizeof(line), "Events: %lu", (unsigned long)model->listener_events);
+        canvas_draw_str(canvas, 2, 36, line);
+        snprintf(line, sizeof(line), "Last RX: %u bits", model->listener_bits);
+        canvas_draw_str(canvas, 2, 48, line);
+        if(model->listener_len) {
+            size_t pos = 0;
+            for(uint8_t i = 0; i < model->listener_len && pos + 3 < sizeof(line); i++) {
+                int n = snprintf(line + pos, sizeof(line) - pos, "%02X ", model->listener_data[i]);
+                if(n <= 0) break;
+                pos += (size_t)n;
+            }
+            canvas_draw_str(canvas, 2, 60, line);
+        } else {
+            canvas_draw_str(canvas, 2, 60, "Reader commands only");
+        }
     } else {
         bool uid_test = ulc_uid_length_valid(4) && ulc_uid_length_valid(7) &&
                         ulc_uid_length_valid(10) && !ulc_uid_length_valid(5);
@@ -508,6 +541,30 @@ static void ulc_detail_tick(UlcGuideApp* app) {
     if(model->field_present && !app->field_last_present) app->field_events++;
     app->field_last_present = model->field_present;
     model->field_events = app->field_events;
+    model->listener_active = app->listener_active;
+    model->listener_error = app->listener_error;
+    model->listener_events = app->listener_events;
+    model->listener_bits = app->listener_bits;
+    model->listener_len = app->listener_len;
+    memcpy(model->listener_data, app->listener_data, sizeof(model->listener_data));
+    if(app->listener_active) {
+        FuriHalNfcEvent ev = furi_hal_nfc_listener_wait_event(0);
+        if(ev & FuriHalNfcEventRxEnd) {
+            uint8_t frame[32] = {0};
+            size_t bits = 0;
+            FuriHalNfcError rx = furi_hal_nfc_listener_rx(frame, sizeof(frame), &bits);
+            app->listener_events++;
+            if(rx == FuriHalNfcErrorNone) {
+                app->listener_bits = bits > UINT16_MAX ? UINT16_MAX : (uint16_t)bits;
+                app->listener_len = (uint8_t)((bits + 7U) / 8U);
+                if(app->listener_len > sizeof(app->listener_data)) app->listener_len = sizeof(app->listener_data);
+                memcpy(app->listener_data, frame, app->listener_len);
+            }
+            furi_hal_nfc_listener_enable_rx();
+        } else if(ev & (FuriHalNfcEventFieldOn | FuriHalNfcEventListenerActive)) {
+            app->listener_events++;
+        }
+    }
     model->pages_read = app->pages_read;
     model->pages_total = app->pages_total;
     model->uid_len = app->uid_len;
@@ -583,6 +640,24 @@ static void ulc_detail_enter(void* context) {
         model->page_index = 0;
         view_commit_model(app->detail_view, true);
     }
+    if(app->detail_mode == UlcDetailListenerTest) {
+        app->listener_events = 0;
+        app->listener_bits = 0;
+        app->listener_len = 0;
+        memset(app->listener_data, 0, sizeof(app->listener_data));
+        app->listener_acquired = furi_hal_nfc_acquire() == FuriHalNfcErrorNone;
+        app->listener_error = !app->listener_acquired;
+        if(app->listener_acquired) {
+            furi_hal_nfc_low_power_mode_stop();
+            app->listener_error =
+                furi_hal_nfc_set_mode(FuriHalNfcModeListener, FuriHalNfcTechIso14443a) != FuriHalNfcErrorNone;
+            if(!app->listener_error) {
+                app->listener_error =
+                    furi_hal_nfc_listener_enable_rx() != FuriHalNfcErrorNone;
+            }
+            app->listener_active = !app->listener_error;
+        }
+    }
     if(app->detail_mode == UlcDetailFieldMonitor || app->detail_mode == UlcDetailSkimmerSweep) {
         app->field_events = 0;
         app->field_monitor_acquired =
@@ -601,6 +676,15 @@ static void ulc_detail_enter(void* context) {
 static void ulc_detail_exit(void* context) {
     UlcGuideApp* app = context;
     app->detail_active = false;
+    if(app->listener_active) {
+        furi_hal_nfc_reset_mode();
+        app->listener_active = false;
+    }
+    if(app->listener_acquired) {
+        furi_hal_nfc_low_power_mode_start();
+        furi_hal_nfc_release();
+        app->listener_acquired = false;
+    }
     if(app->field_monitor_active) {
         furi_hal_nfc_field_detect_stop();
         app->field_monitor_active = false;
@@ -713,6 +797,9 @@ static void ulc_menu_callback(void* context, uint32_t index) {
     if(index == 0) {
         app->auth_test_requested = false;
         view_dispatcher_switch_to_view(app->dispatcher, UlcViewScan);
+    } else if(index == 5) {
+        app->detail_mode = UlcDetailListenerTest;
+        view_dispatcher_switch_to_view(app->dispatcher, UlcViewDetail);
     } else if(index == 4) {
         memset(app->key_text, 0, sizeof(app->key_text));
         text_input_set_header_text(app->key_input, "UL-C 3DES key (32 hex)");
@@ -777,6 +864,7 @@ static UlcGuideApp* ulc_guide_alloc(void) {
     submenu_add_item(app->submenu, "Card Diagnostics", 2, ulc_menu_callback, app);
     submenu_add_item(app->submenu, "Self-Test", 3, ulc_menu_callback, app);
     submenu_add_item(app->submenu, "3DES Known-Key Test", 4, ulc_menu_callback, app);
+    submenu_add_item(app->submenu, "Listener Test (one-way)", 5, ulc_menu_callback, app);
     view_set_previous_callback(text_input_get_view(app->key_input), ulc_key_input_previous);
     text_input_set_minimum_length(app->key_input, 32);
     text_input_set_validator(app->key_input, ulc_key_input_validator, app);
