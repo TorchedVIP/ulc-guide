@@ -59,6 +59,7 @@ typedef struct {
 
 typedef struct {
     bool scanning;
+    bool protocol_event_pending;
     bool detected;
     bool read_complete;
     bool uid_valid;
@@ -196,9 +197,10 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
 
 static void ulc_scanner_callback(NfcScannerEvent event, void* context) {
     UlcGuideApp* app = context;
-    if(!app->scanning || event.type != NfcScannerEventTypeDetected ||
-       event.data.protocol_num == 0) return;
+    if(!app->scanning || app->protocol_event_pending ||
+       event.type != NfcScannerEventTypeDetected || event.data.protocol_num == 0) return;
 
+    app->protocol_event_pending = true;
     NfcProtocol selected = event.data.protocols[0];
     for(size_t i = 0; i < event.data.protocol_num; i++) {
         if(event.data.protocols[i] == NfcProtocolMfUltralight) {
@@ -230,6 +232,7 @@ static void ulc_scan_start(UlcGuideApp* app) {
     app->is_ultralight_c = false;
     snprintf(app->status, sizeof(app->status), "Searching...");
     app->scanning = true;
+    app->protocol_event_pending = false;
 
     app->nfc = nfc_alloc();
     app->scanner = nfc_scanner_alloc(app->nfc);
@@ -556,6 +559,7 @@ static bool ulc_custom_event_callback(void* context, uint32_t event) {
 
     if(event == ULC_EVENT_PROTOCOL_FOUND) {
         ulc_scan_stop_worker(app);
+        app->protocol_event_pending = false;
 
         if(app->detected_protocol == NfcProtocolMfUltralight) {
             app->poller = nfc_poller_alloc(app->nfc, NfcProtocolMfUltralight);
