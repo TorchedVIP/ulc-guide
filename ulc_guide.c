@@ -229,6 +229,7 @@ static NfcCommand ulc_mful_poller_callback(NfcGenericEvent event, void* context)
         view_dispatcher_send_custom_event(app->dispatcher, ULC_EVENT_CARD_UPDATED);
         return NfcCommandStop;
     } else if(mfu_event->type == MfUltralightPollerEventTypeReadFailed) {
+        ulc_copy_poller_data(app);
         app->read_failed = true;
         app->read_complete = false;
         snprintf(app->status, sizeof(app->status), app->auth_succeeded ?
@@ -718,7 +719,7 @@ static void ulc_menu_callback(void* context, uint32_t index) {
             app->key_input, ulc_key_input_done, app, app->key_text, sizeof(app->key_text), true);
         view_dispatcher_switch_to_view(app->dispatcher, UlcViewKeyInput);
     } else {
-        app->detail_mode = (UlcDetailMode)(index - 1);
+        app->detail_mode = (index == 3) ? UlcDetailSelfTest : (UlcDetailMode)(index - 1);
         view_dispatcher_switch_to_view(app->dispatcher, UlcViewDetail);
     }
 }
